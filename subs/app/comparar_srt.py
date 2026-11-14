@@ -36,11 +36,14 @@ import re
 import statistics
 import sys
 import unicodedata
+from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 
 __all__ = [
     "parsear_srt", "comparar", "informe_html", "informe_txt",
-    "normalizar", "alinear", "escribir_srt",
+    "normalizar", "alinear", "escribir_srt", "paquete_correcciones",
+    "informe_pack", "aplicar_pack", "aplicar_offset",
 ]
 
 _RE_TIEMPO = re.compile(
@@ -542,6 +545,141 @@ def informe_txt(m):
     return "\n".join(L) + "\n"
 
 
+# ══════════════════════ PACK DE CORRECCIONES ══════════════════════
+
+def paquete_correcciones(m, motor=""):
+    """Convierte una comparación en cambios aplicables a la GENERACIÓN.
+
+    Flujo pensado: exportar los Text+ ya corregidos desde Resolve → comparar
+    contra el SRT que generó la app → usar las diferencias para alimentar el
+    glosario/hotwords y el offset por motor. No reescribe el SRT: devuelve
+    datos para que la PRÓXIMA generación salga más parecida a la corrección.
+    """
+    sust, ins, bor, sims = Counter(), Counter(), Counter(), {}
+    for d in m.get("diff", []):
+        op = d.get("op")
+        if op == "sust":
+            bien = str(d.get("ref", "") or "").strip()   # SRT corregido
+            mal = str(d.get("hip", "") or "").strip()    # lo que dijo el modelo
+            if bien and mal and bien != mal and len(bien) >= 2 and len(mal) >= 2:
+                # Un desplazamiento de la alineación empareja palabras sin
+                # relación ("las" ↔ "rock"). Esos pares no sirven como
+                # glosario, así que se descartan por similitud.
+                sim = SequenceMatcher(None, mal, bien).ratio()
+                # Además, las palabras cortas ("de", "un", "en") suelen ser
+                # artefactos de alineación y no aportan al glosario.
+                if sim < 0.45 or (len(bien) < 4 and sim < 0.75):
+                    continue
+                sust[(mal, bien)] += 1
+                sims[(mal, bien)] = round(sim, 2)
+        elif op == "inserta":
+            w = str(d.get("hip", "") or "").strip()
+            if w:
+                ins[w] += 1
+        elif op == "borra":
+            w = str(d.get("ref", "") or "").strip()
+            if w:
+                bor[w] += 1
+    glosario = [{"modelo": mal, "correcto": bien, "veces": n,
+                 "similitud": sims.get((mal, bien), 0.0)}
+                for (mal, bien), n in sust.most_common()]
+    terminos = []
+    for g in glosario:
+        for w in re.findall(r"[a-z0-9]+", g["correcto"].lower()):
+            if len(w) >= 3 and w not in terminos:
+                terminos.append(w)
+    t = m["tiempos"]
+    return {
+        "motor": motor,
+        "generado": m["nombres"]["generado"],
+        "corregido": m["nombres"]["corregido"],
+        "wer": m["texto"]["wer"],
+        "cer": m["texto"]["cer"],
+        "glosario": glosario,
+        "terminos_sugeridos": ", ".join(terminos[:40]),
+        "inserciones_frecuentes": [
+            {"palabra": w, "veces": n} for w, n in ins.most_common(20)],
+        "borrados_frecuentes": [
+            {"palabra": w, "veces": n} for w, n in bor.most_common(20)],
+        "offset_s": t["correccion_generado_s"],
+        "offset_mae_s": t["correccion_mae_s"],
+        "recomendaciones": list(m["recomendaciones"]),
+    }
+
+
+def informe_pack(pack, ruta_json=""):
+    """Escribe el pack como JSON (machine-readable) y TXT (legible)."""
+    ruta = Path(ruta_json or "correcciones.json")
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(pack, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+    L = [
+        "PACK DE CORRECCIONES PARA LA GENERACIÓN",
+        "=" * 70,
+        f"Generado : {pack['generado']}",
+        f"Corregido: {pack['corregido']}",
+        f"Motor    : {pack['motor'] or '(sin especificar)'}",
+        f"WER {pack['wer'] * 100:.2f} % · CER {(pack['cer'] or 0) * 100:.2f} %",
+        "",
+        f"OFFSET a aplicar: {pack['offset_s']:+.3f} s "
+        f"(alternativa de mínimo MAE: {pack['offset_mae_s']:+.3f} s)",
+        "",
+        "GLOSARIO (lo que dijo el modelo → lo que corregiste)",
+        "-" * 70,
+    ]
+    filas = [f"  {g['modelo']:<20} → {g['correcto']:<20} "
+             f"({g['veces']}x · sim {g.get('similitud', 0):.2f})"
+             for g in pack["glosario"]]
+    L += filas or ["  (sin sustituciones)"]
+    L += ["", "TÉRMINOS para el glosario / hotwords de la app", "-" * 70,
+          "  " + (pack["terminos_sugeridos"] or "(ninguno)")]
+    for clave, titulo in (("inserciones_frecuentes", "INSERCIONES (el modelo agregó de más)"),
+                          ("borrados_frecuentes", "BORRADOS (al guion le faltan palabras)")):
+        L += ["", titulo, "-" * 70]
+        filas = [f"  {x['palabra']:<20} {x['veces']}x" for x in pack[clave]]
+        L += filas or ["  (ninguna)"]
+    L += ["", "RECOMENDACIONES", "-" * 70]
+    L += [f"  - {r}" for r in pack["recomendaciones"]] or ["  (ninguna)"]
+    L += ["", "Para volcarlo en la configuración:",
+          "  python comparar_srt.py generado.srt corregido.srt \\",
+          "      --aplicar-pack --motor whisper",
+          "  (guarda 'terminos' y offset_<motor>_s en subtitulos_config.json)"]
+    txt = ruta.with_suffix(".txt")
+    txt.write_text("\n".join(L) + "\n", encoding="utf-8")
+    return ruta, txt
+
+
+def aplicar_pack(pack, motor, ruta_config=None):
+    """Vuelca el glosario y el offset del pack en subtitulos_config.json."""
+    if motor not in ("parakeet", "whisper"):
+        raise ValueError("El motor debe ser 'parakeet' o 'whisper'.")
+    ruta = Path(ruta_config or Path(__file__).with_name("subtitulos_config.json"))
+    cfg = {}
+    if ruta.is_file():
+        try:
+            cfg = json.loads(ruta.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            cfg = {}
+    actuales = [x.strip() for x in str(cfg.get("terminos", "") or "").split(",")
+                if x.strip()]
+    vistos = {x.lower() for x in actuales}
+    agregados = 0
+    for x in str(pack.get("terminos_sugeridos", "") or "").split(","):
+        x = x.strip()
+        if x and x.lower() not in vistos:
+            actuales.append(x)
+            vistos.add(x.lower())
+            agregados += 1
+    cfg["terminos"] = ", ".join(actuales)
+    clave = ("offset_parakeet_s" if motor == "parakeet"
+             else "offset_whisper_s")
+    cfg[clave] = round(float(pack.get("offset_s", 0.0) or 0.0), 4)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(cfg, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+    return ruta, clave, cfg[clave], agregados
+
+
 def aplicar_offset(motor, valor, ruta_config=None):
     """Guarda la corrección de tiempo por motor en subtitulos_config.json.
 
@@ -581,6 +719,10 @@ def main(argv=None):
     ap.add_argument("--offset", type=float, default=None,
                     help="Valor exacto a guardar con --aplicar-offset (por defecto: "
                          "la mediana robusta; ver 'Corrección que minimiza el MAE')")
+    ap.add_argument("--pack", default="",
+                    help="Escribe un pack de correcciones (glosario + offset) en este .json")
+    ap.add_argument("--aplicar-pack", action="store_true",
+                    help="Vuelca 'terminos' y el offset del pack en la config (requiere --motor)")
     a = ap.parse_args(argv)
     m = comparar(a.generado, a.corregido,
                  mantener_puntuacion=a.puntuacion,
@@ -595,6 +737,17 @@ def main(argv=None):
     if a.txt:
         Path(a.txt).write_text(informe_txt(m), encoding="utf-8")
         print("TXT :", a.txt)
+    if a.pack or a.aplicar_pack:
+        pack = paquete_correcciones(m, a.motor)
+        if a.pack:
+            rj, rt = informe_pack(pack, a.pack)
+            print("PACK:", rj, "|", rt)
+        if a.aplicar_pack:
+            if not a.motor:
+                ap.error("--aplicar-pack necesita --motor parakeet|whisper")
+            ruta, clave, valor, n = aplicar_pack(pack, a.motor, a.config or None)
+            print(f"Pack aplicado: {clave} = {valor:+.3f} s · "
+                  f"{n} términos nuevos en 'terminos' → {ruta}")
     if a.aplicar_offset:
         if not a.motor:
             ap.error("--aplicar-offset necesita --motor parakeet|whisper")

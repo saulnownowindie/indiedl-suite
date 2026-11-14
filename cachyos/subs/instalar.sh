@@ -87,6 +87,14 @@ exec "$PREFIX/venv/bin/python" "$PREFIX/subtitulos.py" "\$@"
 EOD
 chmod +x "$BIN/subs-now"
 
+# Exportador independiente de Text+ (lee la timeline con las correcciones
+# hechas a mano y escribe el SRT "verdad" para comparar/calibrar).
+cat > "$BIN/exportar-textplus" <<EOD
+#!/usr/bin/env bash
+exec "$PREFIX/venv/bin/python" "$PREFIX/ExportarTextPlus.py" "\$@"
+EOD
+chmod +x "$BIN/exportar-textplus"
+
 cat <<EOF
 
 Listo. Indie Now Subtítulos quedó en:
@@ -94,6 +102,9 @@ Listo. Indie Now Subtítulos quedó en:
 
 Abrilo desde el menú ("Indie Now Subtítulos") o con:
   $BIN/subs-now
+
+Para exportar los Text+ ya corregidos a SRT (sin abrir la interfaz):
+  $BIN/exportar-textplus
 
 Requiere DaVinci Resolve abierto con un proyecto y una timeline.
 Resolve en Linux se busca en /opt/resolve (rutas de scripting estándar).

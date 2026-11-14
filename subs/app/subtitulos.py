@@ -433,7 +433,7 @@ def norm(w):
 
 
 # ────────────────────────────────────────────────────────────
-# EXTRACCIÓN DE AUDIO (Lógica idéntica a cortes.py)
+# EXTRACCIÓN DE AUDIO (16 kHz mono, normalizada)
 # ────────────────────────────────────────────────────────────
 def cargar_wav(path):
     try:

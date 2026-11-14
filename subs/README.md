@@ -31,14 +31,15 @@ Necesita Resolve abierto, con un proyecto y una timeline.
 | `app/subtitulos.py` | Lógica principal (Whisper/Parakeet, alineación, SRT, Resolve) |
 | `app/subtitulos_ui.py` | Interfaz |
 | `app/indie_ui.py` | Kit visual |
-| `app/cortes.py` | Conexión con Resolve y transcripción (usada por `verificar.py`) |
-| `app/verificar.py` / `app/verificacion.py` | Verificación de la timeline |
+| `app/verificacion.py` | Verificación de la timeline contra el guion |
+| `app/ExportarTextPlus.py` | Script independiente: exporta los Text+ ya corregidos a SRT (+ mapa) |
 | `app/mezcla_audio.py` | Mezcla/extracción de audio |
 | `app/traduccion_google.py` | Traducción de subtítulos |
 | `app/SubsSaul.py` | Lanzador para el menú de Resolve |
 | `app/exportar_textplus.py` | Reconstruye un SRT desde los nodos Text+ de la timeline + mapa completo de la línea de tiempo |
 | `app/comparar_srt.py` | Compara el SRT generado con el corregido a mano (WER/CER, desvíos de tiempo, informe HTML) y calcula la calibración |
 | `app/benchmark_asr.py` | Benchmark Parakeet vs Whisper (RAM/VRAM, RTF, WER, tirones y score de eficiencia) |
+| `EXPORTAR_TEXTPLUS.bat` | Doble clic: corre el script independiente sin abrir la interfaz |
 | `tests/` | Tests de alineación y traducción |
 | `compilar.bat` | Build del ejecutable con PyInstaller |
 
@@ -75,6 +76,37 @@ proveedor CUDA, Parakeet corre en CPU mientras Whisper usa CUDA, y la
 comparación de rapidez/VRAM queda condicionada al hardware (el informe lo
 advierte). El WER se mide contra un SRT corregido a mano que suele omitir
 muletillas: existe un piso editorial que no es error del modelo.
+
+## Círculo de corrección: de tus Text+ a la generación
+
+La opción de la interfaz y el script aparte son complementarios:
+
+1. Corregí los Text+ a mano en Resolve hasta que la timeline quede como quieras.
+2. Ejecutá **EXPORTAR_TEXTPLUS.bat** (o `python ExportarTextPlus.py`, o desde
+   *Fusion → Scripts*). No pide nada: escribe
+   `<timeline>_TEXTPLUS_CORREGIDO.srt` en
+   `%LOCALAPPDATA%\IndieDL\textplus_exportados\`, más el mapa `.timeline.txt`,
+   el `.timeline.json` y `_ultima_exportacion.txt`.
+3. Pasale ese SRT **y el SRT original que generó la app** al asistente, o
+   comparalos vos mismo:
+
+```bash
+python comparar_srt.py generado.srt "<timeline>_TEXTPLUS_CORREGIDO.srt" \
+    --html informe.html --pack correcciones.json
+python comparar_srt.py generado.srt "<timeline>_TEXTPLUS_CORREGIDO.srt" \
+    --aplicar-pack --motor whisper
+```
+
+`--pack` produce un JSON + TXT con el **glosario** («lo que dijo el modelo →
+lo que corregiste»), las palabras que sobran/faltan, el offset medido y las
+recomendaciones. `--aplicar-pack` vuelca esos términos en `terminos` y el
+offset del motor en `subtitulos_config.json`. La app usa `terminos` para el
+glosario/hotwords de Whisper y el offset antes de armar los bloques, así que
+**la generación siguiente** ya arranca corregida. Repetí el ciclo con cada
+proyecto: cuanto más corregido esté el SRT que le pases, más se ajusta.
+
+En CachyOS el mismo script se invoca con `exportar-textplus`
+(en `~/.local/bin`).
 
 ## Datos locales
 

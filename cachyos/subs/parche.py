@@ -242,35 +242,6 @@ def patch_gpu_runtime(p: Path) -> bool:
 
 
 # ─────────────────────────────────────────────────────────────
-# cortes.py
-# ─────────────────────────────────────────────────────────────
-def patch_cortes(p: Path) -> bool:
-    text = p.read_text(encoding="utf-8")
-    orig = text
-
-    subs = [
-        ('''os.environ.setdefault("RESOLVE_SCRIPT_API",
-    r"C:\\ProgramData\\Blackmagic Design\\DaVinci Resolve\\Support\\Developer\\Scripting")
-os.environ.setdefault("RESOLVE_SCRIPT_LIB",
-    r"C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\fusionscript.dll")
-sys.path.append(os.path.join(os.environ["RESOLVE_SCRIPT_API"], "Modules"))''',
-         '''import plat_compat as pc
-_api, _lib = pc.resolve_scripting_paths()
-os.environ.setdefault("RESOLVE_SCRIPT_API", _api)
-os.environ.setdefault("RESOLVE_SCRIPT_LIB", _lib)
-sys.path.append(os.path.join(os.environ["RESOLVE_SCRIPT_API"], "Modules"))'''),
-    ]
-
-    text, n = apply(p.name, text, subs, required_any=True)
-    if text != orig:
-        p.write_text(text, encoding="utf-8")
-        print(f"  ok {p.name}: {n} parches")
-    else:
-        print(f"  - {p.name}: sin cambios")
-    return True
-
-
-# ─────────────────────────────────────────────────────────────
 # verificacion.py: fallback XDG en Linux para los reportes de verificación
 # ─────────────────────────────────────────────────────────────
 def patch_verificacion(p: Path) -> bool:
@@ -326,7 +297,6 @@ REQUERIDO = {
     "subtitulos_ui.py": ["pc.open_path("],
     "indie_ui.py": ["pc.font_file("],
     "gpu_runtime.py": ["LD_LIBRARY_PATH"],
-    "cortes.py": ["pc.resolve_scripting_paths()"],
     "SubsSaul.py": ["indiedl-linux-launcher-v1"],
 }
 
@@ -383,7 +353,6 @@ def main() -> int:
         "subtitulos_ui.py": patch_subtitulos_ui,
         "indie_ui.py": patch_indie_ui,
         "gpu_runtime.py": patch_gpu_runtime,
-        "cortes.py": patch_cortes,
         "verificacion.py": patch_verificacion,
     }
     for name, fn in targets.items():

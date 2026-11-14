@@ -95,7 +95,8 @@ y tienen guards por plataforma, así que funcionan igual que en Windows:
 | Módulo | Qué hace | Necesita |
 |---|---|---|
 | `exportar_textplus.py` | Reconstruye un SRT desde los nodos **Text+** y dibuja el mapa completo de la timeline | Resolve abierto |
-| `comparar_srt.py` | WER / CER, desvíos por palabra, informe HTML y cálculo del offset por motor | nada |
+| `ExportarTextPlus.py` | Script independiente (menú de Resolve o `exportar-textplus`): exporta los Text+ ya corregidos sin abrir la interfaz | Resolve abierto |
+| `comparar_srt.py` | WER / CER, desvíos por palabra, informe HTML, offset por motor y **pack de correcciones** | nada |
 | `benchmark_asr.py` | Parakeet vs Whisper: RAM / VRAM, RTF, WER, tirones y score | `ffmpeg` + `ffprobe` |
 
 ```bash
@@ -103,8 +104,18 @@ cd ~/.local/share/Subs-Now && source venv/bin/activate
 python exportar_textplus.py --salida desde_timeline.srt
 python comparar_srt.py generado.srt corregido.srt --html informe.html --json metricas.json
 python comparar_srt.py generado.srt corregido.srt --aplicar-offset --motor parakeet
+python comparar_srt.py generado.srt corregido.srt --pack correcciones.json
+python comparar_srt.py generado.srt corregido.srt --aplicar-pack --motor whisper
 python benchmark_asr.py --wav voz.wav --referencia corregido.srt --salida ./bench
 ```
+
+Para sacar los Text+ **con tus correcciones hechas a mano** sin abrir la
+interfaz: `exportar-textplus` (en `~/.local/bin`). Deja el SRT, el mapa y
+`_ultima_exportacion.txt` en
+`$XDG_DATA_HOME/IndieDL/textplus_exportados/` (`~/.local/share/` por defecto).
+Pasá ese SRT junto con el que generó la app para cerrar el círculo:
+`--pack` arma el glosario de correcciones y `--aplicar-pack` lo vuelca en
+`terminos` + `offset_<motor>_s` para la siguiente generación.
 
 `--aplicar-offset` guarda `offset_parakeet_s` / `offset_whisper_s` en
 `subtitulos_config.json` (en la misma carpeta); por defecto valen `0.0`.

@@ -37,3 +37,12 @@ musosoup_deps.ok
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Desarrollo local en pruebas: NO se publica en este repo.
+# (El verificador de MusoSoup, cachyos/musosoup/verificar.py, sí se publica.)
+subs/app/cortes.py
+subs/app/verificar.py
+cortes/
+Cortes-Auto/
+Cortes-Automaticos/
+indie_cortes.py

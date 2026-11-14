@@ -10,8 +10,8 @@ audiovisual:
 | `musosoup/` | **MusoSoup Guiones** | Consolida los ZIP y documentos del día de MusoSoup en un único Word ordenado. |
 | `docs/` | Documentación | Instrucciones editoriales para guiones de reels. |
 
-> Este repo reúne las tres apps en su estado actual. El corte automático
-> (`Cortes-Auto`) **no** está incluido: vive aparte y no es parte de esta suite.
+> Este repo reúne las tres apps en su estado actual. Los módulos que siguen en
+> pruebas se desarrollan aparte y **no** se publican acá.
 
 ## Instalación rápida (Windows 10/11)
 
@@ -40,10 +40,13 @@ Whisper/Parakeet y agrega el lanzador al menú **Fusion → Scripts → Edit** d
 DaVinci Resolve (`SubsSaul`).
 
 Incluye herramientas de ida y vuelta contra la timeline: exportar los nodos
-**Text+** a SRT con el mapa completo de la línea de tiempo, comparar el SRT
-generado con el corregido a mano (WER/CER, desvíos de tiempo e informe HTML),
-calibrar el offset por motor y un **benchmark Parakeet vs Whisper** (RAM, VRAM,
-RTF, precisión y tirones). Ver [`subs/README.md`](subs/README.md).
+**Text+** a SRT con el mapa completo de la línea de tiempo (botón en la
+interfaz **y** script independiente `EXPORTAR_TEXTPLUS.bat` /
+`exportar-textplus` en Linux), comparar el SRT generado con el corregido a
+mano (WER/CER, desvíos de tiempo e informe HTML), generar un pack de
+correcciones para alimentar el glosario, calibrar el offset por motor y un
+**benchmark Parakeet vs Whisper** (RAM, VRAM, RTF, precisión y tirones).
+Ver [`subs/README.md`](subs/README.md).
 
 ### 3. MusoSoup
 

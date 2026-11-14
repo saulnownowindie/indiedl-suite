@@ -215,6 +215,11 @@ Paso '5/6  Archivos de la aplicacion'
 Get-ChildItem (Join-Path $RepoDir 'app') -Filter *.py | ForEach-Object {
     Copy-Item $_.FullName $SubsDir -Force
 }
+# El .bat permite exportar los Text+ corregidos sin abrir la interfaz.
+$batExportar = Join-Path $RepoDir 'EXPORTAR_TEXTPLUS.bat'
+if (Test-Path $batExportar) {
+    Copy-Item $batExportar $SubsDir -Force
+}
 Bien "Aplicacion copiada a $SubsDir"
 
 $ff = Asegurar-FFmpeg
@@ -253,6 +258,13 @@ if (-not $SinResolve) {
         } catch {
             Aviso "No se pudo copiar el lanzador a la carpeta de scripts de Resolve: $($_.Exception.Message)"
         }
+        try {
+            Copy-Item (Join-Path $RepoDir 'app\ExportarTextPlus.py') $ResolveScripts -Force
+            Bien 'Exportador Text+ agregado al menu Scripts de Resolve'
+            Detalle 'Fusion -> Scripts -> ExportarTextPlus (exporta los Text+ ya corregidos)'
+        } catch {
+            Aviso "No se pudo copiar el exportador de Text+: $($_.Exception.Message)"
+        }
     } else {
         Aviso 'Todavia no existe la carpeta de scripts de Resolve (?nunca abriste Resolve en este usuario?).'
         Detalle 'Despues de abrirlo una vez, copia app\SubsSaul.py como SubsSaul.py a:'
@@ -280,6 +292,7 @@ Write-Host ''
 Write-Host '   Como usarla:' -ForegroundColor White
 Write-Host '     - Desde Resolve:  Fusion -> Scripts -> Edit -> SubsSaul' -ForegroundColor Gray
 Write-Host '     - O con el acceso directo "Indie Now Subtitulos"' -ForegroundColor Gray
+Write-Host '     - Exportar Text+ corregidos: EXPORTAR_TEXTPLUS.bat (o Fusion -> Scripts)' -ForegroundColor Gray
 Write-Host ''
 Write-Host '   Necesita Resolve abierto, con un proyecto y una timeline.' -ForegroundColor Gray
 Write-Host '   La primera transcripcion descarga el modelo de Whisper (~500 MB).' -ForegroundColor Gray
