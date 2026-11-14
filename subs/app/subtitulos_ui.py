@@ -681,6 +681,27 @@ class SubtitulosApp:
                                       radius=8, icon="▣", command=self._elegir_srt)
         self.btn_srt.pack(side="right")
 
+        # Herramientas de ida y vuelta contra la timeline / el SRT corregido.
+        fila2 = tk.Frame(body, bg=iu.SURFACE)
+        fila2.pack(fill="x", pady=(10, 0))
+        self.btn_export_tp = iu.BrandButton(
+            fila2, text="EXPORTAR TEXT+ → SRT", kind="dark",
+            height=34, font=(iu.F_BLACK, 9), width=192,
+            radius=8, icon="⇩", command=self._exportar_textplus)
+        self.btn_export_tp.pack(side="left")
+        self.btn_comp_srt = iu.BrandButton(
+            fila2, text="COMPARAR CON CORREGIDO…", kind="chip",
+            height=34, font=(iu.F_BLACK, 9), width=214,
+            radius=8, icon="⇄", command=self._comparar_srt)
+        self.btn_comp_srt.pack(side="left", padx=(8, 0))
+        nota = tk.Label(
+            body, text="EXPORTAR reconstruye el SRT desde los Text+ que hoy hay en "
+                       "la timeline (con el mapa completo de pistas y huecos). "
+                       "COMPARAR mide WER/CER y desvíos de tiempo contra tu SRT corregido.",
+            bg=iu.SURFACE, fg=iu.DIM, font=(iu.F_BODY, 8),
+            anchor="w", justify="left", wraplength=420)
+        nota.pack(fill="x", pady=(7, 0))
+
     def _build_plantilla(self):
         card, body, hint = self._section(self.col_right, 5, "PLANTILLA", "MEDIA POOL")
         self.hint_tpl = hint
@@ -1276,6 +1297,63 @@ class SubtitulosApp:
         except Exception as exc:
             self._log(f"No pude abrir la carpeta: {exc}", "err")
 
+    def _lanzar_aux(self, etiqueta, funcion):
+        """Corre una tarea corta fuera del hilo de Tk y reporta por la cola."""
+        if getattr(self, "_aux_busy", False) or self._busy:
+            return
+        self._aux_busy = True
+        self.btn_export_tp.set_enabled(False)
+        self.btn_comp_srt.set_enabled(False)
+        self._set_estado("working", etiqueta)
+        self._log(etiqueta, "cmd")
+
+        def trabajo():
+            try:
+                self._cola.put(("aux", "ok", str(funcion())))
+            except Exception as exc:
+                try:
+                    self.backend.registrar_error(exc, traceback.format_exc())
+                except Exception:
+                    pass
+                self._cola.put(("aux", "error", f"{type(exc).__name__}: {exc}"))
+            finally:
+                self._cola.put(("aux", "fin", ""))
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _exportar_textplus(self):
+        if not self.timeline:
+            messagebox.showerror("Sin timeline",
+                                 "No hay ninguna timeline abierta en Resolve.")
+            return
+        base = _corto(str(self.timeline.get("nombre") or "timeline"), 40)
+        ruta = filedialog.asksaveasfilename(
+            parent=self.root, title="Guardar SRT desde los Text+ de la timeline",
+            initialfile=f"{base}_textplus.srt", defaultextension=".srt",
+            filetypes=[("SRT", "*.srt")])
+        if not ruta:
+            return
+        self._lanzar_aux("Leyendo los Text+ de todas las pistas…",
+                         lambda: self.backend.exportar_textplus(ruta))
+
+    def _comparar_srt(self):
+        actual = str(self.v_srt.get() or "")
+        inicial = os.path.dirname(actual) if actual and os.path.isdir(
+            os.path.dirname(actual)) else ""
+        generado = filedialog.askopenfilename(
+            parent=self.root, title="1/2 · Elegí el SRT GENERADO",
+            initialdir=inicial, filetypes=[("SRT", "*.srt")])
+        if not generado:
+            return
+        corregido = filedialog.askopenfilename(
+            parent=self.root, title="2/2 · Elegí tu SRT CORREGIDO",
+            initialdir=os.path.dirname(generado),
+            filetypes=[("SRT", "*.srt")])
+        if not corregido:
+            return
+        self._lanzar_aux("Comparando SRTs (WER/CER + línea de tiempo)…",
+                         lambda: self.backend.comparar_srt(generado, corregido))
+
     def _go(self):
         if self._busy:
             return
@@ -1368,6 +1446,21 @@ class SubtitulosApp:
                         self._set_estado("working", msg)
                         self._log(msg, "info")
                         self._actualizar_motor_desde_msg(msg)
+                elif evento[0] == "aux":
+                    _, tipo, msg = evento
+                    if tipo == "ok":
+                        self._set_estado("success", msg)
+                        self._log(msg, "info")
+                    elif tipo == "error":
+                        self._set_estado("error", msg)
+                        self._log("ERROR · " + msg, "err")
+                    elif tipo == "fin":
+                        self._aux_busy = False
+                        try:
+                            self.btn_export_tp.set_enabled(True)
+                            self.btn_comp_srt.set_enabled(True)
+                        except tk.TclError:
+                            pass
                 elif evento[0] == "error":
                     if self._cancelando:
                         self._set_estado("warn", "Cancelado. El SRT pudo haberse guardado; revisá si quedaron clips parciales en la timeline.")

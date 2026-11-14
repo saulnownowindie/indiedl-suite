@@ -148,6 +148,9 @@ def cargar_config():
         "subs": True, "txt": False, "comparar": False, "solo_srt": False,
         "idioma": "auto", "traducir": False, "idioma_destino": "es",
         "estilo_trad": "palabras",
+        # Calibración de tiempos por motor. 0.0 = sin ajuste. Se calcula con
+        # comparar_srt.py --aplicar-offset a partir de un SRT corregido.
+        "offset_parakeet_s": 0.0, "offset_whisper_s": 0.0,
     }
     datos = {}
     try:
@@ -178,7 +181,26 @@ def cargar_config():
     if cfg.get("estilo_trad") not in ESTILOS_TRAD: cfg["estilo_trad"] = "palabras"
     cfg["traducir"] = bool(cfg.get("traducir"))
     cfg["usar_parakeet"] = bool(cfg.get("usar_parakeet", True))
+    for clave in ("offset_parakeet_s", "offset_whisper_s"):
+        try:
+            valor = float(cfg.get(clave, 0.0) or 0.0)
+        except (TypeError, ValueError):
+            valor = 0.0
+        cfg[clave] = max(-2.0, min(2.0, valor)) if math.isfinite(valor) else 0.0
     return cfg
+
+
+def _offset_motor(cfg):
+    """Corrección de tiempos calibrada para el motor que realmente corrió."""
+    usado = str(globals().get("_motor_usado") or "").lower()
+    if "parakeet" in usado:
+        clave = "offset_parakeet_s"
+    elif "whisper" in usado:
+        clave = "offset_whisper_s"
+    else:  # VAD sin voz, fallback u otra situación: respetar lo pedido.
+        clave = ("offset_parakeet_s" if cfg.get("usar_parakeet", True)
+                 else "offset_whisper_s")
+    return float(cfg.get(clave, 0.0) or 0.0), clave
 
 
 def guardar_config(cfg):
@@ -2356,7 +2378,17 @@ def generar(cfg, progreso):
         pal = transcribir(segs, prompt, progreso, p_ini=30, p_fin=90, idioma=idioma_audio,
                           con_guion=bool(guion), hotwords=", ".join(glos)[:200],
                           usar_parakeet=bool(cfg.get("usar_parakeet", True)))
-        
+
+        # Calibración opcional por motor: corrige el desfase sistemático que
+        # se mide comparando un SRT generado contra el corregido a mano
+        # (comparar_srt.py --aplicar-offset --motor ...). Default 0.0.
+        ajuste, clave_ajuste = _offset_motor(cfg)
+        if ajuste and pal:
+            pal = [[w[0], max(0.0, float(w[1]) + ajuste),
+                    max(0.0, float(w[2]) + ajuste), *w[3:]] for w in pal]
+            _log(f"[calibracion] {clave_ajuste}={ajuste:+.3f}s aplicado "
+                 f"a {len(pal)} palabras (motor: {_motor_usado or 'desconocido'}).")
+
         # Liberación de memoria para evitar el congelamiento post-transcripción
         gc.collect()
         
@@ -2547,10 +2579,88 @@ def verificar_herramientas(root=None, app=None):
     threading.Thread(target=trabajo, daemon=True).start()
 
 
+def exportar_textplus_a_srt(ruta="", incluir_subtitulos=True, solo_pistas=None):
+    """Reconstruye un SRT desde los Text+ que hay hoy en la timeline.
+
+    Devuelve un resumen legible y también escribe, junto al SRT, un mapa
+    completo de la línea de tiempo (.timeline.txt) y los datos estructurados
+    (.timeline.json). Útil para comparar lo que quedó en Resolve contra el
+    SRT corregido a mano.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import exportar_textplus as modulo
+    except ImportError as exc:
+        raise RuntimeError(
+            "Falta exportar_textplus.py junto a subtitulos.py.") from exc
+    info = leer_timeline_actual()
+    if not info:
+        raise RuntimeError("No hay una timeline activa en DaVinci Resolve.")
+    proyecto, nombre = info
+    if not ruta:
+        ruta = os.path.join(carpeta_salida(cargar_config()),
+                            _nombre_seguro(nombre) + "_textplus.srt")
+    res = modulo.exportar(timeline, FPS, TL_START, nombre, proyecto, ruta,
+                          incluir_subtitulos=incluir_subtitulos,
+                          solo_pistas=solo_pistas)
+    _log(f"[Text+] {res['meta']['cues']} cues exportadas → {res['srt']} "
+         f"(mapa: {res['txt']})")
+    if not res["cues"]:
+        return ("No encontré nodos Text+ con texto en la timeline.\n"
+                f"De todos modos guardé el mapa en:\n{res['txt']}")
+    return (f"TEXT+ EXPORTADOS: {res['meta']['cues']} subtítulos · "
+            f"{res['meta']['duracion_s']:.1f} s de timeline\n"
+            f"SRT    : {res['srt']}\n"
+            f"MAPA   : {res['txt']}\n"
+            f"DATOS  : {res['json']}\n\n"
+            "El SRT se escribió sin etiquetas <b> para compararlo directo "
+            "con tu SRT corregido.")
+
+
+def comparar_srts(generado, corregido, ruta_html="", ruta_json="", ruta_txt=""):
+    """Compara el SRT generado con el corregido a mano y devuelve el resumen."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import comparar_srt as modulo
+    except ImportError as exc:
+        raise RuntimeError(
+            "Falta comparar_srt.py junto a subtitulos.py.") from exc
+    if not corregido or not os.path.isfile(corregido):
+        raise RuntimeError("Elegí el SRT corregido (no lo encontré).")
+    if not generado or not os.path.isfile(generado):
+        raise RuntimeError("Elegí el SRT generado (no lo encontré).")
+    base = os.path.splitext(corregido)[0] + "_comparacion"
+    ruta_html = ruta_html or base + ".html"
+    ruta_json = ruta_json or base + ".json"
+    ruta_txt = ruta_txt or base + ".txt"
+    m = modulo.comparar(generado, corregido,
+                        nombres={"generado": generado, "corregido": corregido})
+    modulo.informe_html(m, ruta_html)
+    with open(ruta_json, "w", encoding="utf-8") as f:
+        json.dump(m, f, ensure_ascii=False, indent=2)
+    resumen = modulo.informe_txt(m)
+    with open(ruta_txt, "w", encoding="utf-8") as f:
+        f.write(resumen)
+    correccion = m["tiempos"]["correccion_generado_s"]
+    _log(f"[comparar] WER={m['texto']['wer']:.4f} · "
+         f"sesgo={m['tiempos']['sesgo_inicio_s']:+.3f}s · "
+         f"correccion={correccion:+.3f}s → {ruta_html}")
+    return (resumen +
+            f"\nPara aplicar esa corrección a las próximas generaciones:\n"
+            f"  python comparar_srt.py \"{generado}\" \"{corregido}\" "
+            f"--aplicar-offset --motor <parakeet|whisper>\n\n"
+            f"INFORME HTML: {ruta_html}\n"
+            f"MÉTRICAS JSON: {ruta_json}\n")
+
+
 class Backend:
     def config(self): return cargar_config()
     def guardar(self, cfg): guardar_config(cfg)
     def existe(self, ruta): return bool(ruta) and os.path.exists(ruta)
+    def exportar_textplus(self, ruta="", incluir_subtitulos=True, solo_pistas=None):
+        return exportar_textplus_a_srt(ruta, incluir_subtitulos, solo_pistas)
+    def comparar_srt(self, generado, corregido):
+        return comparar_srts(generado, corregido)
     def info_timeline(self):
         info = leer_timeline_actual()
         if not info: return None

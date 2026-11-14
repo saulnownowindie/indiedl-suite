@@ -15,5 +15,7 @@
   "idioma_destino": "es",
   "estilo_trad": "palabras",
   "terminos": "",
-  "usar_parakeet": false
+  "usar_parakeet": false,
+  "offset_parakeet_s": 0.0,
+  "offset_whisper_s": 0.0
 }

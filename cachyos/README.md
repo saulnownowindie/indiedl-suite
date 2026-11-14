@@ -72,6 +72,9 @@ Cada app crea su propio `venv` dentro de su carpeta en `~/.local/share`.
   `.exe` / `pythonw.exe` bajo `%LOCALAPPDATA%` y no puede arrancar la app
   desde la consola de scripting de Resolve en Linux. La versión Linux usa el
   `venv` de la instalación y busca `subtitulos.py` en su propia carpeta.
+- Los módulos nuevos (`exportar_textplus.py`, `comparar_srt.py`,
+  `benchmark_asr.py`) no llevan parche: son stdlib puro y tienen guards por
+  plataforma, así que se copian tal cual y se comprueba que compilen.
 
 ### MusoSoup (`musosoup/instalar.sh`)
 
@@ -82,6 +85,32 @@ No necesita parche: la versión actual ya es multiplataforma.
 - `pywin32` está marcado como dependencia solo de Windows.
 - Apertura de archivos/audio con `xdg-open` (se corrigió `_play_audio`,
   que llamaba a `os.startfile` directamente y fallaba en Linux).
+
+## Comparar, calibrar y medir (también en Linux)
+
+Los tres módulos nuevos se copian junto a `subtitulos.py` en
+`~/.local/share/Subs-Now/`. Usan solo stdlib (más los paquetes ya instalados)
+y tienen guards por plataforma, así que funcionan igual que en Windows:
+
+| Módulo | Qué hace | Necesita |
+|---|---|---|
+| `exportar_textplus.py` | Reconstruye un SRT desde los nodos **Text+** y dibuja el mapa completo de la timeline | Resolve abierto |
+| `comparar_srt.py` | WER / CER, desvíos por palabra, informe HTML y cálculo del offset por motor | nada |
+| `benchmark_asr.py` | Parakeet vs Whisper: RAM / VRAM, RTF, WER, tirones y score | `ffmpeg` + `ffprobe` |
+
+```bash
+cd ~/.local/share/Subs-Now && source venv/bin/activate
+python exportar_textplus.py --salida desde_timeline.srt
+python comparar_srt.py generado.srt corregido.srt --html informe.html --json metricas.json
+python comparar_srt.py generado.srt corregido.srt --aplicar-offset --motor parakeet
+python benchmark_asr.py --wav voz.wav --referencia corregido.srt --salida ./bench
+```
+
+`--aplicar-offset` guarda `offset_parakeet_s` / `offset_whisper_s` en
+`subtitulos_config.json` (en la misma carpeta); por defecto valen `0.0`.
+Si en Linux `onnxruntime` no trae proveedor CUDA, Parakeet corre en CPU: el
+benchmark lo detecta y lo advierte en el informe para que «menos VRAM» no se
+lea como «más eficiente».
 
 ## Verificación obligatoria de los parches
 

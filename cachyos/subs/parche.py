@@ -359,6 +359,19 @@ def verificar(here: Path) -> list[str]:
                 compile(texto, str(p), "exec")
             except SyntaxError as exc:
                 problemas.append(f"{nombre}: error de sintaxis ({exc})")
+    # Los módulos auxiliares que se agregan con el tiempo (exportar_textplus,
+    # comparar_srt, benchmark_asr…) no tienen marcadores de plataforma, pero
+    # igual deben compilar en Linux. Enumerarlos a mano sería frágil.
+    for p in sorted(here.glob("*.py")):
+        if p.name in REQUERIDO:
+            continue
+        try:
+            # utf-8-sig: algunos módulos (traduccion_google.py) tienen BOM,
+            # que el importador de Python tolera pero compile() no.
+            compile(p.read_text(encoding="utf-8-sig", errors="replace"),
+                    str(p), "exec")
+        except SyntaxError as exc:
+            problemas.append(f"{p.name}: error de sintaxis ({exc})")
     return problemas
 
 

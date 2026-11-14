@@ -39,6 +39,12 @@ Copia la app a `%LOCALAPPDATA%\IndieDL\subs`, instala las dependencias de
 Whisper/Parakeet y agrega el lanzador al menú **Fusion → Scripts → Edit** de
 DaVinci Resolve (`SubsSaul`).
 
+Incluye herramientas de ida y vuelta contra la timeline: exportar los nodos
+**Text+** a SRT con el mapa completo de la línea de tiempo, comparar el SRT
+generado con el corregido a mano (WER/CER, desvíos de tiempo e informe HTML),
+calibrar el offset por motor y un **benchmark Parakeet vs Whisper** (RAM, VRAM,
+RTF, precisión y tirones). Ver [`subs/README.md`](subs/README.md).
+
 ### 3. MusoSoup
 
 ```bat
@@ -121,7 +127,7 @@ indiedl-suite/
 │  ├─ Iniciar IndieDL.bat
 │  └─ requirements.txt
 ├─ subs/
-│  ├─ app/                  subtitulos.py, subtitulos_ui.py, indie_ui.py, cortes.py...
+│  ├─ app/                  subtitulos.py, subtitulos_ui.py, indie_ui.py, exportar_textplus.py, comparar_srt.py, benchmark_asr.py...
 │  ├─ installer/            instalador de Windows
 │  ├─ tests/                tests de alineación y traducción
 │  ├─ INSTALAR.bat
