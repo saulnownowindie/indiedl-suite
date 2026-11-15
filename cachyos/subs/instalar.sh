@@ -56,7 +56,16 @@ if [ ! -x "$PREFIX/venv/bin/python" ]; then
   "$PYTHON" -m venv "$PREFIX/venv"
 fi
 "$PREFIX/venv/bin/python" -m pip install --quiet --upgrade pip
-"$PREFIX/venv/bin/python" -m pip install --quiet -r "$PREFIX/requirements.txt"
+# torch/onnxruntime/ctranslate2 son los que pueden tardar (y los únicos que
+# pueden no tener wheel para un Python muy nuevo).
+if ! "$PREFIX/venv/bin/python" -m pip install --quiet -r "$PREFIX/requirements.txt"; then
+  echo "ERROR: pip no pudo instalar las dependencias de Subtítulos." >&2
+  echo "torch/onnxruntime/ctranslate2 no siempre tienen wheel para el Python" >&2
+  echo "más nuevo. Probá con una versión anterior:" >&2
+  echo "  PYTHON=python3.13 ./instalar.sh" >&2
+  echo "(crea el venv de nuevo:  rm -rf $PREFIX/venv  antes de reintentar)" >&2
+  exit 1
+fi
 
 # ── 4. Parches Linux ────────────────────────────────────────
 log "Aplicando parches de Linux"

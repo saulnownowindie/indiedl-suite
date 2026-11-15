@@ -41,6 +41,11 @@ Cada app crea su propio `venv` dentro de su carpeta en `~/.local/share`.
 
 ## Qué parchea cada app
 
+> Nota de dependencias: los tres instaladores crean un `venv` propio por app.
+> Solo **Subtítulos** instala `torch`/`onnxruntime`/`ctranslate2` (la
+> transcripción). El descargador y MusoSoup instalan wheels livianos y nunca
+> fallan por falta de wheels de ML.
+
 ### Descargador (`descargador/parche.py`)
 
 - Rutas XDG (`~/.local/share/IndieDL`, `~/.cache/IndieDL`) en vez de
@@ -180,10 +185,13 @@ Los parches son idempotentes: reinstalar no vuelve a modificar los archivos.
   instalado en `/opt/resolve` y abierto con un proyecto y una timeline.
   El menú *Fusion → Scripts* de Resolve en Linux es distinto al de Windows;
   por eso el lanzador es independiente (`subs-now`).
-- **Python**: CachyOS trae Python reciente (3.13+). Si `pip` no encuentra
-  wheels para `torch`/`onnxruntime`, instalá una versión anterior con
-  `pyenv` o esperá los wheels nuevos. La app de subtítulos es la más
-  sensible a esto.
+- **Python**: CachyOS trae Python reciente (3.13+). **Subtítulos** es la única
+  app que necesita paquetes pesados (`torch`, `onnxruntime`, `ctranslate2`);
+  si `pip` no encuentra wheels para la versión de Python que trae tu ISO,
+  reintentalo con una anterior:
+  `rm -rf ~/.local/share/Subs-Now/venv && PYTHON=python3.13 ./subs/instalar.sh`.
+  El Descargador y MusoSoup no dependen de eso: el descargador instala en
+  segundos (ya no arrastra `torch`, que no usa).
 - **Extensión del navegador**: después de instalar el descargador, cargala
   desde `chrome://extensions` → *Modo de desarrollador* → *Cargar
   descomprimida* → `~/.local/share/IndieDL/browser-extension`.

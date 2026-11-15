@@ -9,7 +9,7 @@ BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 echo "Se va a borrar:"
 echo "  $PREFIX"
 echo "  $APPS/indiesub.desktop"
-echo "  $BIN/subs-now"
+echo "  $BIN/subs-now  $BIN/exportar-textplus"
 echo
 read -r -p "¿Confirmás? [s/N] " resp
 if [ "${resp:-N}" != "s" ] && [ "${resp:-N}" != "S" ]; then
@@ -18,6 +18,6 @@ if [ "${resp:-N}" != "s" ] && [ "${resp:-N}" != "S" ]; then
 fi
 
 rm -rf "$PREFIX"
-rm -f "$APPS/indiesub.desktop" "$BIN/subs-now"
+rm -f "$APPS/indiesub.desktop" "$BIN/subs-now" "$BIN/exportar-textplus"
 update-desktop-database "$APPS" 2>/dev/null || true
 echo "Listo."

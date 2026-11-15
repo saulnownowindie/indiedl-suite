@@ -1,15 +1,9 @@
-# Dependencias de IndieDL
-faster-whisper
-numpy
-# Motor Parakeet Ultra (Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx) via onnx-asr
-onnx-asr
-onnxruntime
-# Motor alternativo (fallback de transcripción y respaldo VAD)
-huggingface_hub
-soundfile
-scipy
-silero-vad
-torch
+# Dependencias de IndieDL (descargador).
+# Sin transcripción: eso vive en Subs-Now (subs/requirements.txt), que crea
+# su propio venv. Instalar torch aquí sería ~3 GB que la app no usa.
 customtkinter
 yt-dlp
 Pillow
+imageio-ffmpeg
+# Para descifrar cookies de Chromium en Linux (llavero Secret Service).
+secretstorage; sys_platform != "win32"

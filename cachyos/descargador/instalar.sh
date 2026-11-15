@@ -58,7 +58,12 @@ if [ ! -x "$PREFIX/venv/bin/python" ]; then
   "$PYTHON" -m venv "$PREFIX/venv"
 fi
 "$PREFIX/venv/bin/python" -m pip install --quiet --upgrade pip
-"$PREFIX/venv/bin/python" -m pip install --quiet -r "$PREFIX/requirements.txt"
+if ! "$PREFIX/venv/bin/python" -m pip install --quiet -r "$PREFIX/requirements.txt"; then
+  echo "ERROR: pip no pudo instalar las dependencias del descargador." >&2
+  echo "Si tu Python es muy nuevo y falta algún wheel, probá con una versión" >&2
+  echo "anterior del intérprete:  PYTHON=python3.13 ./instalar.sh" >&2
+  exit 1
+fi
 
 # ── 4. Parches Linux ────────────────────────────────────────
 log "Aplicando parches de Linux"
