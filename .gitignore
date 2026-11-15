@@ -15,6 +15,10 @@ config.json
 *_config.json
 *_cache.json
 *cookies*
+# ...salvo el código fuente del sistema de cookies (los .txt/.bin reales siguen fuera)
+!descargador/app/yt_cookies.py
+!descargador/app/refresh_yt_cookies.py
+!descargador/refresh_yt_cookies.task.xml
 *.bin
 *.log
 tmp/

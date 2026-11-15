@@ -257,6 +257,10 @@ REQUERIDO = {
     "indiedl_ui.py": ["pc.open_path(", "pc.patch_tkinter_dialogs()",
                       "pc.font_file("],
     "indiedl.py": ['log("Protocolo ytdl:// registrado.")'],
+    # Sin sustituciones: nativamente multiplataforma, sólo se comprueba
+    # que existan y compilen (se usan tal cual).
+    "yt_cookies.py": [],
+    "refresh_yt_cookies.py": [],
 }
 
 PROHIBIDO = {

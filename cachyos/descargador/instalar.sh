@@ -95,6 +95,52 @@ exec "$PREFIX/venv/bin/python" "$PREFIX/indiedl.py" "\$@"
 EOD
 chmod +x "$BIN/indiedl"
 
+# ── 8. Refresco automático de cookies de YouTube (systemd) ──
+# Equivalente Linux de la tarea programada de Windows: al iniciar sesión
+# (OnStartupSec) y todos los días a las 04:00 (OnCalendar, con Persistent
+# para recuperar corridas perdidas si la PC estaba apagada). El módulo
+# lee la base de cookies con una copia inmutable, así que no importa si
+# el navegador está abierto.
+log "Refresco automático de cookies de YouTube (systemd --user)"
+UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$UNITS"
+cat > "$UNITS/indiedl-cookies.service" <<EOD
+[Unit]
+Description=IndieDL: refresca las cookies de YouTube (archivo propio)
+
+[Service]
+Type=oneshot
+ExecStart="$PREFIX/venv/bin/python" "$PREFIX/refresh_yt_cookies.py"
+WorkingDirectory=$PREFIX
+EOD
+cat > "$UNITS/indiedl-cookies.timer" <<EOD
+[Unit]
+Description=IndieDL: agenda de refresco de cookies de YouTube
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+OnStartupSec=90s
+Unit=indiedl-cookies.service
+
+[Install]
+WantedBy=timers.target
+EOD
+cat > "$BIN/indiedl-cookies" <<EOD
+#!/usr/bin/env bash
+# Refresco manual de las cookies de YouTube de IndieDL.
+exec "$PREFIX/venv/bin/python" "$PREFIX/yt_cookies.py" --forzar "\$@"
+EOD
+chmod +x "$BIN/indiedl-cookies"
+systemctl --user daemon-reload 2>/dev/null || true
+systemctl --user enable --now indiedl-cookies.timer 2>/dev/null || true
+if systemctl --user is-enabled indiedl-cookies.timer >/dev/null 2>&1; then
+  echo "  temporizador activo: $(systemctl --user is-enabled indiedl-cookies.timer)"
+else
+  echo "  (aviso) no pude activar el temporizador; activalo con:"
+  echo "    systemctl --user enable --now indiedl-cookies.timer"
+fi
+
 cat <<EOF
 
 Listo. Indie Now DL quedó en:
@@ -102,6 +148,10 @@ Listo. Indie Now DL quedó en:
 
 Abrilo desde el menú ("Indie Now DL") o con:
   $BIN/indiedl
+
+Cookies de YouTube: se refrescan solas (04:00 y al iniciar sesión).
+  Manual: $BIN/indiedl-cookies   ·   Estado: systemctl --user status indiedl-cookies.timer
+  Registro: journalctl --user -u indiedl-cookies.service
 
 Extensión de Chromium/Helium:
   $PREFIX/browser-extension

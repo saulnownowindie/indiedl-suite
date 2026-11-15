@@ -287,6 +287,23 @@ if (-not $SinAccesoDirecto) {
     Bien 'Accesos directos creados (Escritorio y Menu Inicio)'
 }
 
+Paso '6b/6  Refresco automatico de cookies de YouTube'
+$taskXml = Join-Path $RepoDir 'refresh_yt_cookies.task.xml'
+if ((Test-Path $taskXml) -and (Test-Path (Join-Path $AppDir 'refresh_yt_cookies.py'))) {
+    try {
+        schtasks /Create /TN 'IndieDL Refrescar Cookies YouTube' /XML $taskXml /F | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Bien 'Tarea programada "IndieDL Refrescar Cookies YouTube" registrada (04:00 y al iniciar sesion)'
+        } else {
+            Aviso 'No se pudo registrar la tarea programada; ejecuta instalar_tarea.bat como administrador.'
+        }
+    } catch {
+        Aviso "No se pudo registrar la tarea programada: $($_.Exception.Message)"
+    }
+} else {
+    Aviso 'No encontré refresh_yt_cookies.task.xml; el refresco automatico de cookies queda sin agendar.'
+}
+
 Write-Host ''
 Write-Host '  =========================================================' -ForegroundColor DarkGray
 Write-Host '   LISTO' -ForegroundColor Green

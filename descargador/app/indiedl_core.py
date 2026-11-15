@@ -759,6 +759,70 @@ def cookie_source(cfg):
 COOKIES_FILE = APP_DIR / "instagram_cookies.txt"
 YT_COOKIES = APP_DIR / "youtube_cookies.txt"
 
+
+# ── Cookies de YouTube: archivo propio en vez de leer el navegador en vivo ──
+def modulo_cookies_youtube():
+    """Import diferido: evita cargar yt_dlp al abrir la interfaz."""
+    try:
+        import yt_cookies
+        return yt_cookies
+    except Exception as exc:
+        log("YouTube cookies: no pude cargar yt_cookies.py (%s: %s)" %
+            (type(exc).__name__, exc))
+        return None
+
+
+def asegurar_cookies_youtube(cfg=None, forzar=False):
+    """Ruta del cookies.txt de YouTube, refrescándolo sólo si hace falta."""
+    mod = modulo_cookies_youtube()
+    if not mod:
+        return None
+    try:
+        ruta, _info = mod.asegurar(log=log, forzar=forzar)
+        return ruta
+    except Exception as exc:
+        log("YouTube cookies: no pude preparar el archivo (%s: %s)" %
+            (type(exc).__name__, exc))
+        return None
+
+
+def refrescar_cookies_youtube(detalle=False):
+    """Reexporta desde el navegador. Para el botón de la UI y los reintentos."""
+    mod = modulo_cookies_youtube()
+    if not mod:
+        info = {"mensaje": "yt_cookies.py no disponible", "ok": False}
+        return (None, info) if detalle else None
+    try:
+        ruta, info = mod.asegurar(log=log, forzar=True)
+        return (ruta, info) if detalle else ruta
+    except Exception as exc:
+        info = {"mensaje": "%s: %s" % (type(exc).__name__, exc), "ok": False}
+        log("YouTube cookies: " + info["mensaje"])
+        return (None, info) if detalle else None
+
+
+def estado_cookies_youtube():
+    mod = modulo_cookies_youtube()
+    if not mod:
+        return {"ok": False, "mensaje": "yt_cookies.py no disponible", "n": 0, "logueado": False}
+    try:
+        mod.sanitizar()
+        return mod.estado()
+    except Exception as exc:
+        return {"ok": False, "mensaje": str(exc), "n": 0, "logueado": False}
+
+
+def opciones_cookies_youtube_reintento():
+    """Estrategias ordenadas: sesión filtrada → sólo sesión → sin cookies."""
+    mod = modulo_cookies_youtube()
+    if not mod:
+        return [("sin cookies", None)]
+    try:
+        return mod.opciones_reintento()
+    except Exception:
+        return [("sin cookies", None)]
+
+
 def _netscape_cookie_file(path):
     """True si `path` parece un cookies.txt en formato Netscape (7 columnas)."""
     try:
@@ -806,7 +870,11 @@ def _dpapi_ba(data, proteger=True):
         # evita que el GC libere los buffers antes de la llamada a la API
         return objs
 
-    crypt32 = ctypes.windll.crypt32
+    # Instancia PRIVADA. ctypes.windll.crypt32 es un singleton compartido por
+    # todo el proceso: fijarle argtypes aquí hacía que yt-dlp y gallery-dl
+    # fallaran al descifrar cookies ("expected LP__BLOB instance instead of
+    # pointer to DATA_BLOB"). Con CDLL propia la firma queda aislada.
+    crypt32 = ctypes.CDLL("crypt32", use_last_error=True)
     if proteger:
         fn, firma = crypt32.CryptProtectData, (
             ctypes.POINTER(_BLOB), wt.LPCWSTR, ctypes.POINTER(_BLOB),
@@ -830,9 +898,9 @@ def _dpapi_ba(data, proteger=True):
     _mantener(buf)
     if not ok:
         raise OSError("DPAPI %s falló (WinError %s)" % (
-            "cifrado" if proteger else "descifrado", ctypes.GetLastError()))
+            "cifrado" if proteger else "descifrado", ctypes.get_last_error()))
     res = bytes(ctypes.string_at(salida.pbData, salida.cbData))
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = ctypes.CDLL("kernel32")
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
     kernel32.LocalFree.restype = ctypes.c_void_p
     kernel32.LocalFree(salida.pbData)
@@ -999,7 +1067,16 @@ def yt_cookie_opts(url, cfg=None):
 
     if "youtube.com" in u or "youtu.be" in u:
         browser_choice = str((cfg or {}).get("cookies_browser", "auto") or "auto").lower()
-        if browser_choice != "none":
+        # Prioridad 1: archivo propio filtrado. Es independiente de que el
+        # navegador esté abierto y YA viene sin los tokens rotativos (p.ej.
+        # __Secure-1PSIDTS) que disparan SABR y dejan sólo storyboards. Esto
+        # evita el error de la mañana: "Requested format is not available".
+        if (YT_COOKIES.is_file() and YT_COOKIES.stat().st_size > 0
+                and _netscape_cookie_file(YT_COOKIES)):
+            opts["cookiefile"] = str(YT_COOKIES)
+            log("YouTube cookies: archivo propio filtrado (youtube_cookies.txt)")
+        # Prioridad 2 (sólo si no hay archivo válido): lectura en vivo del navegador.
+        elif browser_choice != "none":
             if browser_choice == "auto":
                 candidates = browser_profile_candidates()
                 # Incluye zen y helium que antes se ignoraban
@@ -1531,6 +1608,14 @@ def run_download(url, mode, folder, cfg, q, quality, cancel, section=None, image
             opts.pop("http_chunk_size", None)
         if ff:
             opts["ffmpeg_location"] = ff
+        if "youtube.com" in str(url).lower() or "youtu.be" in str(url).lower():
+            # Refresca el archivo propio filtrado sólo si está vencido/viejo.
+            # Es barato (no lee el navegador salvo que haga falta) y evita
+            # descargas con cookies expiradas. Nunca depende del navegador abierto.
+            try:
+                asegurar_cookies_youtube(cfg)
+            except Exception:
+                pass
         opts.update(yt_cookie_opts(url, cfg))
         if mode == "video":
             opts.update(format=vfmt(quality), merge_output_format="mp4")
@@ -1565,9 +1650,38 @@ def run_download(url, mode, folder, cfg, q, quality, cancel, section=None, image
                     res = y.extract_info(url, download=True)
             except Exception as exc:
                 msg_exc = str(exc).lower()
+                es_yt = "youtube.com" in str(url).lower() or "youtu.be" in str(url).lower()
                 es_ig = "instagram.com" in str(url).lower()
                 es_cookies_navegador = "cookiesfrombrowser" in opts
-                if ("cookie" in msg_exc and es_cookies_navegador
+                if es_yt and any(k in msg_exc for k in
+                                 ("cookie", "sign in", "confirm", "bot",
+                                  "login", "not available", "sabr")):
+                    # 1) Regenerar el archivo propio filtrado (puede estar
+                    #    vencido) y reintentar con él; no depende del navegador.
+                    q.put(("log", "YouTube pidió sesión/cookies; reintentando con cookies locales filtradas "
+                                  "(si el navegador está abierto, cerralo y volvé a intentar)."))
+                    try:
+                        nueva = refrescar_cookies_youtube()
+                    except Exception:
+                        nueva = None
+                    if nueva:
+                        opts["cookiefile"] = nueva
+                        opts.pop("cookiesfrombrowser", None)
+                        try:
+                            with yt_dlp.YoutubeDL(opts) as y:
+                                res = y.extract_info(url, download=True)
+                        except Exception:
+                            res = None
+                    # 2) Si aún falla (o no hubo archivo), sin cookies.
+                    if res is None:
+                        q.put(("log", "YouTube rechazó las cookies; descarga sin sesión "
+                                      "(funciona para videos públicos; para contenido restringido, "
+                                      "cerrá el navegador y reintentá)."))
+                        opts.pop("cookiefile", None)
+                        opts.pop("cookiesfrombrowser", None)
+                        with yt_dlp.YoutubeDL(opts) as y:
+                            res = y.extract_info(url, download=True)
+                elif ("cookie" in msg_exc and es_cookies_navegador
                         and not es_ig):
                     # Solo tiene sentido para cookies de navegador (pueden
                     # estar bloqueadas por otro proceso). Con archivo de

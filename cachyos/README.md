@@ -58,6 +58,37 @@ Cada app crea su propio `venv` dentro de su carpeta en `~/.local/share`.
   leer cookies de Instagram; siempre con confirmación en la UI).
 - Se evita el `os.chdir()` global a nivel de módulo.
 
+### Cookies de YouTube automáticas (`yt_cookies.py`)
+
+El descargador ya no lee las cookies de YouTube en vivo del navegador: usa un
+archivo propio (`~/.local/share/IndieDL/youtube_cookies.txt` en Linux,
+`%LOCALAPPDATA%\IndieDL\youtube_cookies.txt` en Windows) filtrado a los
+dominios de YouTube/Google y sin los tokens rotativos que activan SABR. Eso
+elimina el "Sign in to confirm you're not a bot" y el "Requested format is not
+available" aunque el navegador esté abierto.
+
+En Linux el módulo es nativo:
+
+- **Zen / Firefox**: lee `cookies.sqlite` directo (sin cifrar).
+- **Chromium (Chrome/Chromium/Brave/Edge/Helium/Vivaldi)**: descifra v10 con
+  la clave del llavero (Secret Service / KWallet vía `kwallet-query`) o la
+  clave fija `peanuts` de Chromium si no hay llavero.
+
+El refresco automático es un **temporizador de systemd --user**
+(`indiedl-cookies.timer`), equivalente a la tarea programada de Windows:
+
+- Corre a los 90 segundos de iniciar sesión y todos los días a las 04:00
+  (`Persistent=true`: recupera la corrida si la PC estaba apagada).
+- Funciona aunque el navegador esté abierto (lee una copia inmutable de la
+  base de cookies).
+- Comandos útiles:
+
+```bash
+systemctl --user status indiedl-cookies.timer     # agenda
+journalctl --user -u indiedl-cookies.service      # registro del último refresco
+indiedl-cookies                                   # refresco manual
+```
+
 ### Subtítulos (`subs/parche.py`)
 
 - DPI y barra de título oscura → no-op fuera de Windows.
@@ -141,6 +172,10 @@ Los parches son idempotentes: reinstalar no vuelve a modificar los archivos.
 
 ## Notas
 
+- **Migración desde Windows**: si venís de tu instalación de Windows,
+  copiá a `~/.local/share/IndieDL/` tu `config.json` (preferencias) y, si ya
+  tenés sesión de YouTube guardada, `youtube_cookies.txt` (permisos 600).
+  Después de la primera instalación, el temporizador lo mantiene solo.
 - **DaVinci Resolve en Linux**: la app de subtítulos necesita Resolve
   instalado en `/opt/resolve` y abierto con un proyecto y una timeline.
   El menú *Fusion → Scripts* de Resolve en Linux es distinto al de Windows;
@@ -179,6 +214,8 @@ cachyos/
 │  ├─ instalar.sh
 │  ├─ desinstalar.sh
 │  └─ parche.py
+│  (+ yt_cookies.py y refresh_yt_cookies.py vienen dentro de descargador/app/:
+│     el instalador arma el temporizador systemd indiedl-cookies)
 ├─ subs/
 │  ├─ instalar.sh
 │  ├─ desinstalar.sh
