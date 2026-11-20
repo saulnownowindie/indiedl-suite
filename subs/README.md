@@ -190,3 +190,18 @@ tiempos están en la escala del archivo crudo: si aplicás *time compression* en
 Resolve, hacelo después de importar estos cortes. El módulo no importa
 DaVinci Resolve ni tkinter, así que funciona con cualquier Python con
 `numpy` y un venv que tenga `faster_whisper`.
+
+### Modo práctica (entrenar con un proyecto ya editado)
+
+`app/autocut/practice.py` y `app/autocut_practice_ui.py` permiten iterar sin
+tocar el algoritmo final: abrís un proyecto terminado en Resolve, se crea una
+**copia** de la timeline (`..._AUTOCUT_iN`), se traen los cortes del algoritmo
+como marcadores, comparás con tu corte manual, escribís el feedback en
+`feedbackN.md` y se aplica para el siguiente intento. Nunca borra marcadores
+existentes. Para probar sin Resolve:
+
+```bash
+python -m autocut.practice --dry-run --raiz ./practica --ref ./corte_manual.srt
+```
+
+Ver `app/autocut/practice.md` para el flujo y las palabras clave del feedback.
