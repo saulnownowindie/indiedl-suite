@@ -48,6 +48,14 @@ def main(argv=None):
         action="store_true",
         help="usar RMS por palabra para elegir la toma con mejor audio",
     )
+    p.add_argument(
+        "--calidad",
+        action="store_true",
+        help=(
+            "elegir toma por nivel + ritmo + pausas: evita confundir una "
+            "lectura con una toma hablada. La última toma queda como desempate"
+        ),
+    )
     a = p.parse_args(argv)
     r = run(
         a.wav,
@@ -61,6 +69,7 @@ def main(argv=None):
         fin_gap=a.fin_gap,
         tarde=a.tarde,
         vol_weight=0.02 if a.volumen else 0.0,
+        usar_calidad=a.calidad,
     )
     print(r["informe"])
     print(f"Salida: {a.salida}")

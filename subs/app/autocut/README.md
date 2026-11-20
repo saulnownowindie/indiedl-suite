@@ -37,11 +37,19 @@ python -m autocut \
 
 1. **Alineación DP global** de todas las palabras del guion contra toda la
    transcripción (`align.py`). No hay ventanas ni heurísticas por frase.
-2. Entre tomas repetidas gana la **última**: un bonus `tarde * j` creciente
-   con el índice del ASR. Es la regla del usuario, sin casos especiales.
-3. `--volumen` añade el RMS por palabra para favorecer la toma mejor grabada
-   (descarta lecturas en bajo nivel).
-4. Los cortes caen donde hay pausa > `--gap` (0.40 s) o al terminar una frase
+2. Por defecto, entre tomas repetidas gana la **última** (bonus `tarde * j`).
+   Esto es útil para ensayos, pero **no siempre coincide con la toma real**.
+3. **`--calidad` (recomendado)** cambia el criterio: mide nivel (RMS), ritmo
+   (palabras por segundo) y pausas. Una lectura corrida se detecta porque no
+   tiene pausa antes ni después y el ritmo es parejo; la toma real arranca
+   después de una pausa. `ajustar_tomas()` reasigna cada frase —o cada salto
+   del alineador— a una ventana contigua del crudo con mejor puntaje, así que
+   no se mezclan dos tomas dentro de la misma frase. En el proyecto Cuarteto
+   esto corrigió «y ya en 1994…», que el corte manual toma de la segunda
+   ocurrencia (130,02 s) y no de la primera (121,55 s).
+4. `--volumen` es una variante más simple: sólo añade el RMS por palabra para
+   favorecer la toma mejor grabada.
+5. Los cortes caen donde hay pausa > `--gap` (0.40 s) o al terminar una frase
    con pausa > `--fin-gap` (0.12 s), con margen `--pre`/`--post`.
 
 ## Validación en los proyectos del 18/11

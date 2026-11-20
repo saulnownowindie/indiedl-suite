@@ -28,7 +28,14 @@ def sim(a, b):
 
 
 def alinear(
-    guion, raw, skip_raw=-0.4, skip_guion=-1.6, tarde=0.002, dbs=None, vol_weight=0.0
+    guion,
+    raw,
+    skip_raw=-0.4,
+    skip_guion=-1.6,
+    tarde=0.002,
+    dbs=None,
+    vol_weight=0.0,
+    calidad=None,
 ):
     """Devuelve (pares, score). pares = [(índice_guion, índice_raw|None)]."""
     n, m = len(guion), len(raw)
@@ -45,6 +52,10 @@ def alinear(
             extra = 0.0
             if dbs is not None and vol_weight:
                 extra = vol_weight * (dbs[j - 1] + 60.0)  # dB típicos -60..0
+            if calidad is not None:
+                # nivel + ritmo + pausas: penaliza lecturas arrastradas,
+                # vacilantes o demasiado bajas frente a la toma hablada.
+                extra += calidad[j - 1]
             ops = [
                 (
                     S[i - 1][j - 1] + sim(guion[i - 1], raw[j - 1]) + tarde * j + extra,

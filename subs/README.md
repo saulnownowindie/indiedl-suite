@@ -154,18 +154,20 @@ tiempos, el guion manda en el texto, los nombres, los números y la ortografía*
    cd app
    python -m autocut --wav "<crudo.wav>" --words palabras.json \
        --guion "<guion.srt>" --salida ./Cortes-Auto \
-       [--ref "<corte_manual.srt>"] [--volumen]
+       [--ref "<corte_manual.srt>"] [--calidad] [--volumen]
    ```
 
 Salidas: `cortes.srt` (texto del guion con los tiempos del ASR), `cortes.csv`
 (entrada/salida/duración/texto), `cortes.json`, `seleccion.json` e
 `informe.txt` (WER contra el corte manual, si se pasa `--ref`).
 
-Cómo decide: alineación DP global palabra a palabra; entre tomas repetidas
-gana la **última** (bonus creciente según la posición en el crudo, sin reglas
-ad-hoc); `--volumen` añade el nivel local para descartar lecturas en bajo
-volumen. Los cortes caen en pausas mayores a 0,40 s y al final de frase, con
-0,10 s antes y 0,20 s después de margen.
+Cómo decide: alineación DP global palabra a palabra. Por defecto, entre tomas
+repetidas gana la **última**. **`--calidad` (recomendado)** decide la toma por
+nivel, ritmo y pausas: una lectura corrida no tiene pausa antes ni después y va
+a ritmo parejo, mientras que la toma real arranca tras una pausa; las frases se
+reasignan en bloque para no mezclar dos tomas. `--volumen` es la variante
+simple que sólo mira el nivel. Los cortes caen en pausas mayores a 0,40 s y al
+final de frase, con 0,10 s antes y 0,20 s después de margen.
 
 Validado sobre los proyectos del 18/11: coincidencia de texto de **224/224**
 palabras (Cuarteto) y **257/257** (URSS) contra los SRT cortados a mano. Los

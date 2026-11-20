@@ -40,6 +40,16 @@ def palabras(ruta):
     return res
 
 
+def limites(ruta):
+    """Índices de fin de cada cue del guion (frases para elegir toma)."""
+    out, acc = [], 0
+    for c in leer(ruta):
+        acc += len(TOKEN.findall(c["texto"]))
+        if not out or acc > out[-1]:
+            out.append(acc)
+    return out
+
+
 def escribir(ruta, cues):
     """cues = [{'ini','fin','texto'}]."""
     lineas = []
