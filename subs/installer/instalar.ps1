@@ -225,6 +225,16 @@ $batExportar = Join-Path $RepoDir 'EXPORTAR_TEXTPLUS.bat'
 if (Test-Path $batExportar) {
     Copy-Item $batExportar $SubsDir -Force
 }
+# Auto-corte: el paquete va como subdirectorio (la UI lo importa como modulo).
+$autocutDir = Join-Path $RepoDir 'app\autocut'
+if (Test-Path $autocutDir) {
+    Copy-Item $autocutDir (Join-Path $SubsDir 'autocut') -Recurse -Force
+}
+# Launcher a nivel de AppDir para encontrarlo desde el menu de inicio.
+$batAuto = Join-Path $RepoDir 'Iniciar Auto-Corte.bat'
+if (Test-Path $batAuto) {
+    Copy-Item $batAuto (Join-Path $AppDir 'Iniciar Auto-Corte.bat') -Force
+}
 Bien "Aplicacion copiada a $SubsDir"
 
 $ff = Asegurar-FFmpeg

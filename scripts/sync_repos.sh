@@ -61,6 +61,8 @@ copyfile subs-now subs/requirements-dev.txt requirements-dev.txt
 copyfile subs-now subs/installer/instalar.ps1 installer/instalar.ps1
 copyfile subs-now subs/INSTALAR.bat INSTALAR.bat
 copyfile subs-now subs/Iniciar\ Subtitulos.bat "Iniciar Subtitulos.bat"
+copyfile subs-now subs/Iniciar\ Auto-Corte.bat "Iniciar Auto-Corte.bat"
+copyfile subs-now subs/ejecutar_autocut.sh ejecutar_autocut.sh
 copyfile subs-now subs/compilar.bat compilar.bat
 
 # ── laburo-musosoup-guiones: consolidateur ────────────────────

@@ -140,6 +140,21 @@ se versionan. Hay un `app/subtitulos_config.json.example` como referencia.
 `app/autocut/` genera los **cortes base** a partir de la grabación cruda y el
 guion, con la misma regla que el resto del suite: **el audio manda en los
 tiempos, el guion manda en el texto, los nombres, los números y la ortografía**.
+También decide qué ocurrencia es la **toma real** y no una lectura corrida,
+usando nivel, ritmo y pausas (`--calidad`).
+
+### Sin escribir comandos (recomendado)
+
+- **Windows:** doble clic en `Iniciar Auto-Corte.bat`.
+- **Linux / CachyOS:** `./ejecutar_autocut.sh`.
+
+Se abre una ventana con el mismo estilo que Subtítulos. Elegí la grabación
+cruda, el SRT del guion y —si querés medir— un SRT de referencia, y apretá
+**HACER CORTES**. La app transcribe, alinea, elige tomas, escribe los archivos
+en la carpeta de salida y muestra el informe. No hace falta pasar nada por
+terminal.
+
+### Desde la terminal (avanzado)
 
 1. Transcribir el crudo (faster_whisper `large-v3-turbo`, VAD, palabra por
    palabra):

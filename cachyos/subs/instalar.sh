@@ -147,6 +147,13 @@ exec "$PREFIX/venv/bin/python" "$PREFIX/ExportarTextPlus.py" "\$@"
 EOD
 chmod +x "$BIN/exportar-textplus"
 
+# Auto-corte: ventana con la misma interfaz, sin pasar comandos.
+cat > "$BIN/auto-corte" <<EOD
+#!/usr/bin/env bash
+exec "$PREFIX/venv/bin/python" "$PREFIX/autocut_ui.py" "\$@"
+EOD
+chmod +x "$BIN/auto-corte"
+
 cat <<EOF
 
 Listo. Indie Now Subtítulos quedó en:
