@@ -8,10 +8,12 @@ audiovisual:
 | `descargador/` | **Indie Now DL** | Descarga videos, audios e imágenes de YouTube, Instagram, TikTok, X/Twitter y Pinterest, con extensión de navegador (`ytdl://`). |
 | `subs/` | **Indie Now Subtítulos** | Genera subtítulos desde un guion con Whisper/Parakeet y los inserta en DaVinci Resolve (SRT, plantilla, traducción). |
 | `musosoup/` | **MusoSoup Guiones** | Consolida los ZIP y documentos del día de MusoSoup en un único Word ordenado. |
+| `cachyos/copypasta/` | **Copy Pasta V2 (Linux)** | Copia frames de DaVinci Resolve al portapapeles y pega imágenes en la timeline. |
 | `docs/` | Documentación | Instrucciones editoriales para guiones de reels. |
 
-> Este repo reúne las tres apps en su estado actual. Los módulos que siguen en
-> pruebas se desarrollan aparte y **no** se publican acá.
+> Este repo reúne las tres apps en su estado actual, más el port Linux del
+> plugin **Copy Pasta V2** de DaVinci Resolve. Los módulos que siguen en pruebas
+> se desarrollan aparte y **no** se publican acá.
 
 ## Instalación rápida (Windows 10/11)
 
@@ -65,9 +67,9 @@ INSTALAR_TODO.bat
 
 ## Instalación en CachyOS / Arch Linux (suite completa)
 
-La carpeta `cachyos/` instala **las tres apps** en CachyOS (o cualquier Arch
-con `pacman`), usando las versiones actuales y aplicando parches de
-compatibilidad en el momento de instalar:
+La carpeta `cachyos/` instala **las tres apps y el port de Copy Pasta V2** en
+CachyOS (o cualquier Arch con `pacman`), usando las versiones actuales y
+aplicando parches de compatibilidad en el momento de instalar:
 
 ```bash
 cd cachyos
@@ -79,8 +81,9 @@ Eso deja:
 | App | Destino | Lanzador |
 |---|---|---|
 | Indie Now DL | `~/.local/share/IndieDL` | `indiedl` / menú |
-| Indie Now Subtítulos | `~/.local/share/Subs-Now` | `subs-now` / menú |
+| Indie Now Subtítulos | `~/.local/share/Subs-Now` | `subs-now` / menú / Scripts de Resolve |
 | MusoSoup | `~/.local/share/MusoSoup` | `musosoup` / menú |
+| Copy Pasta V2 | `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility/Copy Pasta V2` | Scripts de Resolve |
 
 También se puede instalar solo una:
 
@@ -88,6 +91,7 @@ También se puede instalar solo una:
 cachyos/descargador/instalar.sh
 cachyos/subs/instalar.sh
 cachyos/musosoup/instalar.sh
+cachyos/copypasta/instalar.sh
 ```
 
 Los instaladores usan `pacman` (`python`, `tk`, `ffmpeg`, `xdg-utils`,
@@ -107,8 +111,13 @@ Qué adapta cada parche:
 - **MusoSoup**: ya es multiplataforma; `.doc` viejos se convierten con
   LibreOffice (`soffice`), `pywin32` solo se instala en Windows y la apertura
   de archivos/audio usa `xdg-open`.
+- **Copy Pasta V2**: el asistente PowerShell (`CopyPastaHelper.ps1`) se
+  reemplaza por uno en Python + Pillow, el portapapeles usa
+  `wl-clipboard`/`xclip`, y el Lua original se convierte con
+  `parche_copypasta.py` (rutas `/`, `xdg-open`, sin `cmd /c` ni
+  `%APPDATA%`). Requiere DaVinci Resolve Studio.
 
-Los tres instaladores de Linux **verifican el resultado** antes de terminar:
+Los instaladores de Linux **verifican el resultado** antes de terminar:
 si el código de Windows cambia y un parche deja de coincidir, la instalación
 falla con un mensaje claro en lugar de dejar una app parcialmente adaptada.
 
@@ -149,7 +158,8 @@ indiedl-suite/
 │  ├─ common/plat_compat.py
 │  ├─ descargador/          instalar.sh + parche.py (con verificación)
 │  ├─ subs/                 instalar.sh + parche.py + SubsSaul.linux.py
-│  └─ musosoup/             instalar.sh + verificar.py
+│  ├─ musosoup/             instalar.sh + verificar.py
+│  └─ copypasta/            instalar.sh + CopyPastaHelper.py + parche_copypasta.py
 ├─ docs/
 │  └─ instrucciones-guiones.txt
 └─ INSTALAR_TODO.bat

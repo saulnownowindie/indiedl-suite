@@ -1,0 +1,7 @@
+pillow
+python-docx
+pypdf
+pymupdf
+striprtf
+openpyxl
+python-pptx

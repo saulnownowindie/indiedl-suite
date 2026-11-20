@@ -1254,7 +1254,8 @@ class SubtitulosApp:
     def _elegir_guion(self):
         p = filedialog.askopenfilename(
             title="Seleccionar guion",
-            filetypes=[("Guiones", "*.txt *.docx"), ("Word", "*.docx"),
+            filetypes=[("Guiones", "*.txt *.docx *.odt"),
+                       ("Word", "*.docx"), ("LibreOffice", "*.odt"),
                        ("Texto", "*.txt")])
         if not p:
             return

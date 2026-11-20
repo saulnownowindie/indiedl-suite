@@ -87,6 +87,49 @@ Categories=AudioVideo;Video;
 EOD
 update-desktop-database "$APPS" 2>/dev/null || true
 
+# ── 5b. Menú Scripts de DaVinci Resolve (Linux) ─────────────
+# El lanzador que venía de Windows busca %LOCALAPPDATA%\IndieDL\subs y
+# pythonw.exe: en Linux siempre decía "Indie Now no está instalado". Acá se
+# reemplaza por uno que usa el venv de este PREFIX.
+log "Menú Scripts de DaVinci Resolve"
+RESOLVE_UTIL="${XDG_DATA_HOME:-$HOME/.local/share}/DaVinciResolve/Fusion/Scripts/Utility"
+RESOLVE_LAUNCHER="$RESOLVE_UTIL/Indie Now - Subtitulos.py"
+mkdir -p "$RESOLVE_UTIL"
+if [ -f "$RESOLVE_LAUNCHER" ] && ! grep -q "indiedl-resolve-launcher-v1" "$RESOLVE_LAUNCHER" 2>/dev/null; then
+  cp -a "$RESOLVE_LAUNCHER" "$RESOLVE_LAUNCHER.bak-$(date +%Y%m%d-%H%M%S)"
+  echo "  (lanzador anterior de Windows respaldado)"
+fi
+cp -a "$HERE/IndieNowSubsResolve.py" "$RESOLVE_LAUNCHER"
+chmod 0644 "$RESOLVE_LAUNCHER"
+echo "  $RESOLVE_LAUNCHER"
+
+# ── 5c. Lanzadores viejos de Windows en otras carpetas ──────
+# Una instalación anterior desde Windows pudo dejar copias del launcher en
+# Scripts/Edit (normalmente SubsSaul.py) o en otras páginas de Resolve. Si
+# quedan, el menú las sigue mostrando y al abrirlas buscan %LOCALAPPDATA% y
+# pythonw.exe: reaparece "Indie Now no está instalado" aunque Utility esté
+# bien. Se respaldan y se reemplazan por el lanzador de Linux.
+reemplazar_lanzadores_windows() {
+  local scripts_dir="$1" legado
+  [ -d "$scripts_dir" ] || return 0
+  while IFS= read -r -d '' legado; do
+    [ "$legado" = "$RESOLVE_LAUNCHER" ] && continue
+    case "$legado" in
+      *.bak|*.bak-*|*.disabled*) continue ;;
+    esac
+    grep -q "indiedl-resolve-launcher-v1" "$legado" 2>/dev/null && continue
+    grep -q "Indie Now" "$legado" 2>/dev/null || continue
+    grep -Eq "pythonw\.exe|IndieNow-Subtitulos\.exe|LOCALAPPDATA" \
+      "$legado" 2>/dev/null || continue
+    cp -a "$legado" "$legado.bak-$(date +%Y%m%d-%H%M%S)"
+    cp -a "$HERE/IndieNowSubsResolve.py" "$legado"
+    chmod 0644 "$legado"
+    rm -f "$(dirname "$legado")"/__pycache__/"$(basename "${legado%.py}")".*.pyc
+    echo "  (reemplazado lanzador de Windows: $legado)"
+  done < <(find "$scripts_dir" -maxdepth 3 -type f -name '*.py' -print0 2>/dev/null)
+}
+reemplazar_lanzadores_windows "$(dirname "$RESOLVE_UTIL")"
+
 # ── 6. Lanzador en ~/.local/bin ─────────────────────────────
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 mkdir -p "$BIN"

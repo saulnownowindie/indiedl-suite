@@ -327,10 +327,65 @@ def leer_timeline_actual():
         return None
 
 
+_ODT_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+_ODT_OFFICE_NS = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+
+
+def _texto_odt(elemento):
+    """Texto de un párrafo .odt, conservando espacios, tabs y saltos."""
+    partes = []
+    etiqueta = elemento.tag.rsplit("}", 1)[-1]
+    if etiqueta == "s":
+        try:
+            veces = int(elemento.get("{%s}c" % _ODT_TEXT_NS, "1"))
+        except ValueError:
+            veces = 1
+        partes.append(" " * max(1, veces))
+    elif etiqueta == "tab":
+        partes.append("\t")
+    elif etiqueta == "line-break":
+        partes.append("\n")
+    if elemento.text:
+        partes.append(elemento.text)
+    for hijo in elemento:
+        partes.append(_texto_odt(hijo))
+        if hijo.tail:
+            partes.append(hijo.tail)
+    return "".join(partes)
+
+
+def _leer_odt(path):
+    """Lee un guion de LibreOffice (.odt) sin depender de LibreOffice."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    try:
+        with zipfile.ZipFile(path) as paquete:
+            contenido = paquete.read("content.xml")
+        raiz = ET.fromstring(contenido)
+    except (KeyError, zipfile.BadZipFile, ET.ParseError, OSError) as exc:
+        raise RuntimeError("No pude leer el guion .odt: %s" % exc) from exc
+
+    cuerpo = raiz.find(".//{%s}body/{%s}text" % (_ODT_OFFICE_NS, _ODT_OFFICE_NS))
+    if cuerpo is None:
+        return ""
+    lineas = []
+    for elemento in cuerpo.iter():
+        etiqueta = elemento.tag.rsplit("}", 1)[-1]
+        if etiqueta in ("p", "h"):
+            texto = _texto_odt(elemento).strip()
+            if texto:
+                lineas.append(texto)
+    return "\n".join(lineas)
+
+
 def leer_guion(path):
-    if path.lower().endswith(".docx"):
+    ext = path.lower()
+    if ext.endswith(".docx"):
         import docx
         return "\n".join(p.text for p in docx.Document(path).paragraphs)
+    if ext.endswith(".odt"):
+        return _leer_odt(path)
     with open(path, encoding="utf-8-sig") as f:
         return f.read()
 
@@ -868,7 +923,7 @@ def _vocab_es():
     frecuencias de uso en español descartando las que son más frecuentes en
     inglés ("apple", "mount", "kate", "farm"). Así "piscina" defiende lo que
     se dijo, pero "maunt" o "form" no pueden reemplazar a "Milne" o "Farm".
-    Si el archivo no está, el guion manda siempre y todo sigue funcionando.
+    Si el archivo no está, se respeta el audio salvo nombres, números y enlaces.
     """
     global _VOCAB_ES, _VOCAB_ES_AVISO
     if _VOCAB_ES is not None:
@@ -877,17 +932,34 @@ def _vocab_es():
     ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "palabras_es.txt.gz")
     try:
         with gzip.open(ruta, "rt", encoding="utf-8") as f:
-            _VOCAB_ES = {ln.strip() for ln in f if ln.strip()}
-    except (OSError, EOFError, UnicodeDecodeError) as exc:
+            # Viene normalizada (sin tildes), pero se normaliza acá también
+            # para que sirva cualquier versión del archivo.
+            _VOCAB_ES = {norm(ln) for ln in f if ln.strip()}
+        if not _VOCAB_ES:
+            raise ValueError("el archivo está vacío")
+    except (OSError, EOFError, UnicodeDecodeError, ValueError) as exc:
         if not _VOCAB_ES_AVISO:
             _VOCAB_ES_AVISO = True
-            _log("[guion] falta palabras_es.txt.gz (%s): el guion manda siempre "
-                 "sobre el texto." % exc)
+            _log("[guion] falta palabras_es.txt.gz (%s): se respeta el audio "
+                 "salvo nombres, números y enlaces." % exc)
+        _VOCAB_ES = set()
     return _VOCAB_ES
 
 
 def _palabra_es(p):
-    return bool(p) and p in _vocab_es()
+    """¿Se oyó una palabra española de verdad?
+
+    Con el diccionario cargado, "piscina" gana y "maunt"/"form" no. Sin el
+    diccionario (instalación incompleta) antes ganaba el guion siempre: ahora
+    se le cree al audio si lo oído parece una palabra, porque nombres, números
+    y enlaces ya los resolvió `_texto_final`.
+    """
+    if not p:
+        return False
+    vocab = _vocab_es()
+    if vocab:
+        return p in vocab
+    return p.isalpha() and len(p) >= 3 and p not in _ENLACES and p not in _CLAQUETAS
 
 
 # Claquetas y marcas de grabación: nunca deben reemplazar una palabra del guion.
@@ -1239,6 +1311,12 @@ def es_alucinacion(seg, estricto=True):
     return seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8
 
 
+def _es_oom(exc):
+    """¿El error de CUDA fue por falta de memoria (no por otra causa)?"""
+    msg = str(exc).lower()
+    return "out of memory" in msg or ("cuda" in msg and "memory" in msg)
+
+
 def _dlls_cuda():
     return gpu_runtime.preparar_cuda()
 
@@ -1290,12 +1368,29 @@ def transcribir(segs, prompt, progreso, modelo=None, p_ini=30, p_fin=90, idioma=
     else:
         etiqueta_gpu = f"GPU NVIDIA: {nombre_gpu}" if nombre_gpu else "GPU CUDA"
         progreso(p_ini, f"Probando {etiqueta_gpu}; cargando Whisper…")
-        try:
-            model = WhisperModel(MODEL, device="cuda", compute_type="int8_float16")
-        except Exception as exc:
+        # Con Resolve usando VRAM, large-v3-turbo en int8_float16 puede no
+        # entrar en una GPU de 8 GB. Antes de bajar a CPU se prueba int8, que
+        # usa bastante menos memoria y mantiene la transcripción en la GPU.
+        model, dispositivo = None, "cpu"
+        for compute in ("int8_float16", "int8"):
+            try:
+                model = WhisperModel(MODEL, device="cuda", compute_type=compute)
+                dispositivo = "cuda"
+                if compute == "int8":
+                    _log("CUDA iniciado en int8: float16 se quedó sin memoria.")
+                    progreso(p_ini, "GPU en modo int8 (menos VRAM).")
+                break
+            except Exception as exc:
+                if _es_oom(exc):
+                    _log(f"CUDA sin memoria con {compute}: {type(exc).__name__}: {exc}")
+                    gc.collect()
+                    continue
+                _log(f"No se pudo iniciar CUDA; se cambia a CPU: {type(exc).__name__}: {exc}")
+                progreso(p_ini, f"CUDA no inició ({type(exc).__name__}); continúo en CPU.")
+                model = None
+                break
+        if model is None:
             dispositivo = "cpu"
-            _log(f"No se pudo iniciar CUDA; se cambia a CPU: {type(exc).__name__}: {exc}")
-            progreso(p_ini, f"CUDA no inició ({type(exc).__name__}); continúo en CPU.")
             model = WhisperModel(MODEL, device="cpu", compute_type="int8")
 
     if language is None:
@@ -1350,6 +1445,18 @@ def transcribir(segs, prompt, progreso, modelo=None, p_ini=30, p_fin=90, idioma=
         return ejecutar(model, etiqueta if dispositivo == "cuda" else "CPU")
     except Exception as exc:
         if _cancelar_procesos.is_set() or dispositivo != "cuda": raise
+        if _es_oom(exc):
+            # El modelo cargó, pero el workspace se quedó sin VRAM: se intenta
+            # una vez más en GPU con int8 antes de abandonar la GPU.
+            progreso(p_ini, "CUDA se quedó sin memoria; repito en GPU con int8…")
+            _log(f"CUDA sin memoria al transcribir; reintento en int8: {exc}")
+            try:
+                modelo_int8 = WhisperModel(MODEL, device="cuda", compute_type="int8")
+                return ejecutar(modelo_int8, "GPU (CUDA, int8 tras falta de memoria)")
+            except Exception as exc_int8:
+                if _cancelar_procesos.is_set(): raise
+                _log(f"Tampoco funcionó int8 en GPU: {type(exc_int8).__name__}: {exc_int8}")
+                gc.collect()
         progreso(p_ini, f"Falló CUDA ({type(exc).__name__}); repito la transcripción completa en CPU…")
         _log(f"Falló CUDA al transcribir; se reintenta en CPU: {type(exc).__name__}: {exc}")
         try:
@@ -2340,6 +2447,7 @@ def generar(cfg, progreso):
     estilo_trad = cfg.get("estilo_trad", "palabras")
     bloques_trad = None
     aviso_trad = ""
+    unidades_trad = 0
     aviso_srt = ""
     pistas = [int(p) for p in (cfg.get("pistas") or [cfg.get("pista") or 1])] or [1]
     detalle_pistas = " + ".join(f"A{p}" for p in pistas)
@@ -2422,11 +2530,16 @@ def generar(cfg, progreso):
                     # coherentes; después cada oración se reparte en su audio.
                     oraciones = _agrupar_oraciones([u for u, _ in pares],
                                                    [t for _, t in pares])
+                    unidades_trad = sum(len(u) for u, _ in oraciones)
                     try:
                         traducciones = traducir_lineas([t for _, t in oraciones], origen,
                                                        destino, progreso, terminos=terminos)
                         bloques_trad = bloques_traduccion([u for u, _ in oraciones],
                                                           traducciones, estilo_trad)
+                        if _TG.fallos:
+                            aviso_trad = (f"Google no respondió en {_TG.fallos} "
+                                          f"bloque(s); esas líneas quedaron en el "
+                                          f"idioma original.")
                     except Exception as ex: aviso_trad = f"No pude traducir: {ex}"
         if hacer_comp:
             progreso(88, "Comparando con el guion...")
@@ -2473,11 +2586,12 @@ def generar(cfg, progreso):
                 b[0] = limpiar_puntuacion_final(b[0])
                 if not b[0]: b[0] = "…"
 
-        _log(f"[generar] bloques originales={len(bloques)} "
-             f"traducidos={len(bloques_trad) if bloques_trad else 0}")
+        _log(f"[generar] originales={len(bloques)} bloques; "
+             f"traducción={len(bloques_trad) if bloques_trad else 0} bloques "
+             f"para {unidades_trad} unidades de audio")
         if ruta_trad:
-            partes.append(f"BLOQUES: {len(bloques)} originales / "
-                          f"{len(bloques_trad)} traducidos")
+            partes.append(f"TRADUCCIÓN: {len(bloques_trad)} bloques que cubren "
+                          f"{unidades_trad} unidades del subtítulo original")
 
         progreso(91, "Guardando SRT...")
         srt_pedido = srt
@@ -2493,7 +2607,7 @@ def generar(cfg, progreso):
                 aviso_srt += (f"\n\nLa traducción también estaba bloqueada; se guardó como:\n{ruta_trad}")
         if solo_srt:
             msg = (f"SRT GENERADO CORRECTAMENTE\n{len(bloques)} subtítulos originales\n{srt}")
-            if ruta_trad: msg += (f"\n\nTRADUCCIÓN ({NOMBRES_IDIOMA.get(destino, destino).upper()})\n{len(bloques_trad)} subtítulos\n{ruta_trad}")
+            if ruta_trad: msg += (f"\n\nTRADUCCIÓN ({NOMBRES_IDIOMA.get(destino, destino).upper()})\n{len(bloques_trad)} bloques\n{ruta_trad}")
             if aviso_srt: msg += f"\n\n{aviso_srt}"
             if aviso_trad: msg += f"\n\n{aviso_trad}"
             partes.insert(0, msg)
@@ -2510,10 +2624,12 @@ def generar(cfg, progreso):
                 oculta = False
                 if ok and ok2:
                     oculta = _pista_activa("video", pista_original, False)
-                    msg = (f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} originales + {len(bloques_trad)} en {nombre_destino}\nDos pistas de video con plantilla")
+                    msg = (f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} originales; traducción al "
+                           f"{nombre_destino} en {len(bloques_trad)} bloques\nDos pistas de video con plantilla")
                     if oculta: msg += "\nLa pista original quedó desactivada: activala en Resolve si la querés ver."
                     else: msg += "\nDejá visible la pista que quieras (hay dos superpuestas)."
-                else: msg = (f"SUBTÍTULOS GENERADOS PARCIALMENTE\n{len(bloques)} originales + {len(bloques_trad)} en {nombre_destino}.\nRevisá la línea: algo no se colocó.")
+                else: msg = (f"SUBTÍTULOS GENERADOS PARCIALMENTE\n{len(bloques)} originales; traducción al "
+                             f"{nombre_destino} en {len(bloques_trad)} bloques.\nRevisá la línea: algo no se colocó.")
             else:
                 ok = aplicar_plantilla(cfg["plantilla"], [[b[0], b[1], b[2]] for b in bloques], f_ini, progreso, 92, 100)
                 if ok: msg = (f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} subtítulos con plantilla")
@@ -2523,7 +2639,8 @@ def generar(cfg, progreso):
             ok = agregar_srt_a_linea(items, f_ini)
             ok2 = agregar_srt_a_linea(items_trad, f_ini) if ruta_trad else False
             if ok and (not ruta_trad or ok2):
-                if ruta_trad: msg = (f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} originales + {len(bloques_trad)} en {nombre_destino}\nDos pistas de subtítulos en la línea")
+                if ruta_trad: msg = (f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} originales; traducción al "
+                                     f"{nombre_destino} en {len(bloques_trad)} bloques\nDos pistas de subtítulos en la línea")
                 else: msg = (f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} subtítulos en la línea")
             else: msg = (f"SRT GENERADO CORRECTAMENTE\n{len(bloques)} subtítulos.\nEl SRT fue guardado e importado, pero no pude agregarlo automáticamente a la línea.")
         partes.insert(0, msg)

@@ -67,10 +67,12 @@ DOMINIOS = ("youtube.com", "youtu.be", "youtube-nocookie.com", "ytimg.com",
 # YouTube y ensucian la petición.
 DOMINIOS_FINALES = {"youtube.com", ".youtube.com", "google.com", ".google.com"}
 
-# ``__Secure-1PSIDTS`` es un token rotativo de Google: si se lo enviamos,
-# YouTube activa SABR/PO-token y yt-dlp recibe SOLO storyboards (verificado el
-# 13/11/2026). Los PSIDCC/PSIDTS también se excluyen por si cambian de nombre.
-TOKENS_PROHIBIDOS = ("PSIDTS", "PSIDCC")
+# Antes se excluían ``PSIDTS``/``PSIDCC`` porque, SIN proveedor de PO token,
+# YouTube activaba SABR y yt-dlp recibía sólo storyboards. Hoy el descargador
+# instala el proveedor ``bgutil-ytdlp-pot-provider`` y esos tokens son justamente
+# los que acreditan la sesión: quitarlos produce "Sign in to confirm you're not
+# a bot". Se mantienen TODAS las cookies de sesión; el PO token resuelve SABR.
+TOKENS_PROHIBIDOS = ()
 
 # Juego mínimo que sí funciona siempre: sesión clásica + identificadores.
 COOKIES_MINIMAS = ("SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
@@ -273,32 +275,27 @@ NOMBRES_LLAVERO = {
 
 
 def _clave_llavero(nombre):
-    """Clave desde el Secret Service (GNOME Keyring; xdg-desktop-portal en KDE).
-
-    Los navegadores Chromium guardan su clave como un secreto con etiqueta
-    "<Navegador> Safe Storage" en la colección por defecto.
-    """
     etiqueta = NOMBRES_LLAVERO.get(nombre)
     if not etiqueta:
         return None
+    sufijos = (etiqueta, "Chrome Safe Storage", "Chromium Safe Storage")
     try:
         import secretstorage
-    except Exception:
-        return None
-    try:
         con = secretstorage.dbus_init()
         for col in secretstorage.get_all_collections(con):
             if col.is_locked():
                 continue
             for item in col.get_all_items():
-                if (item.get_label() or "") == etiqueta and not item.is_locked():
+                if item.is_locked():
+                    continue
+                lbl = item.get_label() or ""
+                if lbl in sufijos or any(lbl.endswith("/" + s) for s in sufijos):
                     secreto = item.get_secret()
                     if secreto:
                         return bytes(secreto)
     except Exception:
         return None
     return None
-
 
 def _clave_kwallet(nombre):
     """Clave desde KWallet (KDE) con kwallet-query, si está instalado.
@@ -335,25 +332,20 @@ def _clave_peanuts():
 
 
 def _clave_navegador(nombre, user_data):
-    """(clave, error) para el navegador dado, según el sistema operativo."""
     if ES_WINDOWS:
         return _clave_aes(user_data)
-    for fn in (_clave_llavero, _clave_kwallet):
-        try:
-            clave = fn(nombre)
-        except Exception:
-            clave = None
-        if clave:
-            return clave, None
+    candidatos = [nombre, "Chrome", "Chromium"] if nombre == "Vivaldi" else [nombre]
+    for cand in candidatos:
+        for fn in (_clave_llavero, _clave_kwallet):
+            try:
+                secreto = fn(cand)
+            except Exception:
+                secreto = None
+            if secreto:
+                return hashlib.pbkdf2_hmac("sha1", secreto, b"saltysalt", 1, 16), None
     return _clave_peanuts(), None
 
-
 def _aes_cbc_chromium(crudo, clave):
-    """AES-128-CBC de Chromium en Linux: IV fijo de 16 espacios + PKCS7.
-
-    yt-dlp cambia de interfaz entre versiones: las nuevas piden y devuelven
-    listas de ints (sin quitar el padding), las viejas aceptan bytes.
-    """
     if len(crudo) % 16:
         raise ValueError("bloque CBC de tamaño incorrecto")
     iv = b" " * 16
@@ -364,16 +356,14 @@ def _aes_cbc_chromium(crudo, clave):
     except ImportError:
         from yt_dlp.aes import aes_cbc_decrypt
         try:
-            data = aes_cbc_decrypt(crudo, clave, iv)  # yt-dlp viejo: bytes
+            data = aes_cbc_decrypt(crudo, clave, iv)
         except TypeError:
-            # yt-dlp nuevo: listas de ints y devuelve el padding incluido.
             data = aes_cbc_decrypt(list(crudo), list(clave), list(iv))
             if isinstance(data, list):
                 data = bytes(data)
-    if data and 1 <= data[-1] <= 16 and data.endswith(bytes([data[-1]]) * data[-1]):
-        return data[:-data[-1]]
-    return data
-
+    if not data or not (1 <= data[-1] <= 16) or not data.endswith(bytes([data[-1]]) * data[-1]):
+        raise ValueError("padding PKCS7 inválido")
+    return data[:-data[-1]]
 
 def _descifrar_valor(encrypted_value, valor_plano, clave, recortar_hash):
     if encrypted_value:
@@ -384,21 +374,26 @@ def _descifrar_valor(encrypted_value, valor_plano, clave, recortar_hash):
             crudo = ev[3:]
             try:
                 if ES_WINDOWS:
-                    # Windows: AES-GCM con la clave DPAPI de Local State.
                     plano = _aes_gcm(crudo[12:-16], clave, crudo[-16:], crudo[:12])
                 else:
-                    # Linux: AES-128-CBC con la clave del llavero (o 'peanuts').
                     plano = _aes_cbc_chromium(crudo, clave)
             except Exception:
                 return None
             if recortar_hash:
-                plano = plano[32:]  # Chromium meta_version >= 24: SHA256(host_key)
-            return plano.decode("utf-8", "replace")
+                plano = plano[32:]
+            try:
+                texto = plano.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            if "�" in texto or any(ord(c) < 32 or ord(c) > 126 for c in texto):
+                return None
+            return texto
         if ev[:3] == b"v20":
-            return None  # app-bound (Windows): requiere servicio del sistema
+            return None
     texto = valor_plano.decode("utf-8", "replace") if isinstance(valor_plano, bytes) else valor_plano
+    if not texto or "�" in texto or any(ord(c) < 32 or ord(c) > 126 for c in texto):
+        return None
     return texto or None
-
 
 def _dominio_valido(host):
     h = (host or "").lower().lstrip(".")
@@ -410,7 +405,7 @@ def _limpio(valor):
 
 
 def _fila_permitida(host, nombre):
-    """Regla definitiva del archivo: dominio justo y sin tokens rotativos."""
+    """Regla definitiva del archivo: dominio justo y sin tokens prohibidos."""
     if host.lower() not in DOMINIOS_FINALES:
         return False
     return not any(token in nombre for token in TOKENS_PROHIBIDOS)
@@ -419,9 +414,10 @@ def _fila_permitida(host, nombre):
 def sanitizar(log=None):
     """Limpia el archivo maestro por si yt-dlp lo reescribió al cerrar.
 
-    yt-dlp guarda el cookiejar de vuelta en el ``cookiefile``; si YouTube
-    devolvió un ``__Secure-1PSIDTS`` nuevo, lo volvería a introducir. Esto lo
-    saca antes de cada uso.
+    yt-dlp guarda el cookiejar de vuelta en el ``cookiefile``. Esto descarta
+    sólo líneas corruptas (tokens rotos o valores no imprimibles) y dominios
+    ajenos; las cookies de sesión válidas, incluidos ``PSIDTS``/``PSIDCC``,
+    se conservan porque el proveedor de PO token ya maneja SABR.
     """
     if not ARCHIVO.is_file():
         return 0
@@ -437,7 +433,7 @@ def sanitizar(log=None):
         partes = linea.split("\t")
         if len(partes) < 7:
             continue
-        if _fila_permitida(partes[0], partes[5]):
+        if _fila_permitida(partes[0], partes[5]) and chr(0xFFFD) not in linea and all(32 <= ord(c) <= 126 for c in partes[6]):
             datos.append(linea)
         else:
             quitadas += 1
@@ -512,6 +508,61 @@ def opciones_reintento():
     out.append(("sin cookies", None))
     return out
 
+
+class _LoggerSilencioso:
+    def debug(self, *a, **k): pass
+    def info(self, *a, **k): pass
+    def warning(self, *a, **k): pass
+    def error(self, *a, **k): pass
+
+
+def _leer_con_ytdlp(nombre, perfil, tmpdir):
+    mapa = {
+        "Chrome": "chrome",
+        "Chromium": "chromium",
+        "Helium": "chromium",
+        "Brave": "brave",
+        "Edge": "edge",
+        "Vivaldi": "vivaldi",
+        "Firefox/Zen": "firefox",
+    }
+    b = mapa.get(nombre)
+    if not b:
+        return [], None
+    from yt_dlp.cookies import extract_cookies_from_browser
+    jar = None
+    ultimo_err = None
+    for kr in (None, "kwallet", "gnomekeyring"):
+        try:
+            jar = extract_cookies_from_browser(b, str(perfil), _LoggerSilencioso(), keyring=kr)
+            if jar:
+                break
+        except Exception as exc:
+            ultimo_err = "%s(%s): %s" % (b, kr, str(exc)[:120])
+    if not jar:
+        return [], ultimo_err
+    ahora = time.time()
+    out = []
+    for c in jar:
+        host = c.domain or ""
+        if not _dominio_valido(host):
+            continue
+        exp = int(c.expires or 0)
+        if exp and exp < ahora + 60:
+            continue
+        val = str(c.value or "")
+        if not val or "�" in val or any(ord(ch) < 32 or ord(ch) > 126 for ch in val):
+            continue
+        out.append((
+            host,
+            "TRUE" if host.startswith(".") else "FALSE",
+            _limpio(c.path) or "/",
+            "TRUE" if c.secure else "FALSE",
+            exp,
+            _limpio(c.name),
+            _limpio(val),
+        ))
+    return out, None
 
 def _leer_chromium(db, clave, user_data, tmpdir):
     copia, error = _copiar_db(db, tmpdir)
@@ -648,13 +699,16 @@ def exportar(log=None, silencioso=False):
     with tempfile.TemporaryDirectory(prefix="yt_cookies_") as tmp:
         mejores, errores = [], []
         for nombre, raiz, perfil, db in list(_perfiles_chromium()) + list(_perfiles_firefox()):
-            es_firefox = db.name == "cookies.sqlite"
-            clave, err_clave = (None, None) if es_firefox else _clave_navegador(nombre, raiz)
-            if err_clave:
-                errores.append("%s: %s" % (nombre, err_clave))
-                continue
-            filas, error = (_leer_firefox(db, tmp) if es_firefox
-                            else _leer_chromium(db, clave, raiz, tmp))
+            filas, error = ([], None) if ES_WINDOWS else _leer_con_ytdlp(nombre, perfil, tmp)
+            if not filas:
+                es_firefox = db.name == "cookies.sqlite"
+                clave, err_clave = (None, None) if es_firefox else _clave_navegador(nombre, raiz)
+                if err_clave:
+                    errores.append("%s: %s" % (nombre, error or err_clave))
+                    continue
+                filas, error2 = (_leer_firefox(db, tmp) if es_firefox
+                                 else _leer_chromium(db, clave, raiz, tmp))
+                error = error or error2
             if error:
                 errores.append("%s: %s" % (nombre, error))
                 continue
@@ -676,7 +730,8 @@ def exportar(log=None, silencioso=False):
         logueado, n, nombre, filas = mejores[0]
         filas = [f for f in filas if _fila_permitida(f[0], f[5])]
         if len(filas) < 5:
-            info["mensaje"] = "El perfil %s no tiene cookies de sesión utilizables." % nombre
+            extra = (" (" + "; ".join(errores)[:180] + ")") if errores else ""
+            info["mensaje"] = "El perfil %s no tiene cookies de sesión utilizables.%s" % (nombre, extra)
             _log(log, "YouTube cookies: " + info["mensaje"])
             return None, info
         try:

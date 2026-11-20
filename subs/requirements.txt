@@ -4,6 +4,12 @@
 
 faster-whisper>=1.1
 ctranslate2>=4.4
+# ctranslate2 4.x está compilado contra CUDA 12. Sin estas librerías del venv,
+# faster-whisper carga pero falla al transcribir:
+#   Library libcublas.so.12 is not found or cannot be loaded
+# En Linux se instalan desde PyPI (no hace falta el CUDA Toolkit del sistema).
+nvidia-cublas-cu12>=12.4; sys_platform == "linux"
+nvidia-cudnn-cu12>=9; sys_platform == "linux"
 av>=12
 tokenizers>=0.20
 numpy>=1.26

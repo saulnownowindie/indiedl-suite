@@ -15,7 +15,42 @@ from pathlib import Path
 REQUERIDO = {
     "musosoup_ui.py": ["def _abrir(", "xdg-open", "Liberation Sans"],
     "musosoup_diario.py": ["soffice", "libreoffice", "from docx import Document"],
+    "organizador_inteligente.py": ["def _determinar_artista"],
 }
+
+
+def _es_os_name_nt(nodo: ast.AST) -> bool:
+    """Devuelve True si el nodo es la expresión `os.name == "nt"`."""
+    return (
+        isinstance(nodo, ast.Compare)
+        and len(nodo.ops) == 1
+        and isinstance(nodo.ops[0], ast.Eq)
+        and isinstance(nodo.left, ast.Attribute)
+        and isinstance(nodo.left.value, ast.Name)
+        and nodo.left.value.id == "os"
+        and nodo.left.attr == "name"
+        and len(nodo.comparators) == 1
+        and isinstance(nodo.comparators[0], ast.Constant)
+        and nodo.comparators[0].value == "nt"
+    )
+
+
+def _startfile_protegido(nodo: ast.Call, padres: dict) -> bool:
+    """Sube por los padres del nodo y verifica si está dentro de
+    `if os.name == "nt": ...` (o su `elif`/`else`)."""
+    actual = padres.get(nodo)
+    while actual is not None:
+        if isinstance(actual, ast.If) and _es_os_name_nt(actual.test):
+            return True
+        # Si estamos en el cuerpo del `else`/`elif` de un if cuya test es os.name == "nt",
+        # también es un contexto válido (aunque técnicamente no lo necesitamos porque
+        # `os.startfile` solo tiene sentido en la rama positiva).
+        if isinstance(actual, ast.If):
+            # Si estamos en el orelse de un if con test os.name == "nt", también OK
+            if _es_os_name_nt(actual.test) and nodo in ast.walk(ast.Module(body=actual.orelse, type_ignores=[])):
+                return True
+        actual = padres.get(actual)
+    return False
 
 
 def main() -> int:
@@ -39,18 +74,36 @@ def main() -> int:
         except SyntaxError as exc:
             problemas.append(f"{nombre}: error de sintaxis ({exc})")
             continue
-        # Solo llamadas reales: los comentarios y docstrings no cuentan.
-        lineas = texto.splitlines()
+
+        # Construir mapa de padres
+        padres: dict[ast.AST, ast.AST] = {}
+        for padre in ast.walk(arbol):
+            for hijo in ast.iter_child_nodes(padre):
+                padres[hijo] = padre
+
+        # Buscar os.startfile() y verificar que esté dentro de `if os.name == "nt"`
         for nodo in ast.walk(arbol):
-            if not (isinstance(nodo, ast.Attribute) and nodo.attr == "startfile"
-                    and isinstance(nodo.value, ast.Name)
-                    and nodo.value.id == "os"):
+            if not (
+                isinstance(nodo, ast.Call)
+                and isinstance(nodo.func, ast.Attribute)
+                and nodo.func.attr == "startfile"
+                and isinstance(nodo.func.value, ast.Name)
+                and nodo.func.value.id == "os"
+            ):
                 continue
-            linea = (lineas[nodo.lineno - 1]
-                     if nodo.lineno <= len(lineas) else "")
-            if 'os.name == "nt"' not in linea:
+            if not _startfile_protegido(nodo, padres):
                 problemas.append(
-                    f"{nombre}:{nodo.lineno}: os.startfile() sin protección de SO")
+                    f"{nombre}:{nodo.lineno}: os.startfile() sin protección "
+                    f"`if os.name == \"nt\":`"
+                )
+
+        # Verificar que los imports sospechosos de Windows estén protegidos
+        if nombre == "organizador_inteligente.py":
+            if "import PyPDF2" in texto and "import pypdf as PyPDF2" not in texto:
+                problemas.append(
+                    f"{nombre}: 'import PyPDF2' sin fallback a pypdf "
+                    f"(rompe en Linux)"
+                )
 
     if problemas:
         print("ERROR: MusoSoup no está listo para Linux:", file=sys.stderr)

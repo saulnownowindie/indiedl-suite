@@ -26,6 +26,14 @@ MAX_TERMINOS = 80
 MAX_VENTANA_LINEAS = 20
 MAX_VENTANA_CARACTERES = 3400
 
+# El endpoint "client=gtx" es el mismo que usa la web de Google Translate y no
+# necesita clave. translate.googleapis.com es el más estable; el otro queda
+# como respaldo si el DNS/proxy de una red bloquea el primero.
+HOSTS = (
+    "https://translate.googleapis.com/translate_a/single",
+    "https://translate.google.com/translate_a/single",
+)
+
 
 def clave(texto):
     """Clave normalizada para la memoria de traduccion."""
@@ -83,28 +91,40 @@ def ventanas(lineas, max_lineas=MAX_VENTANA_LINEAS, max_chars=MAX_VENTANA_CARACT
     return grupos
 
 
-def solicitar(texto, origen, destino, timeout=25):
-    params = urllib.parse.urlencode({"client": "gtx", "sl": origen or "auto", "tl": destino, "dt": "t"})
+def _pedir(host, texto, origen, destino, timeout):
+    params = urllib.parse.urlencode(
+        {"client": "gtx", "sl": origen or "auto", "tl": destino, "dt": "t"})
     datos = urllib.parse.urlencode({"q": texto}).encode("utf-8")
     req = urllib.request.Request(
-        "https://translate.googleapis.com/translate_a/single?" + params,
+        host + "?" + params,
         data=datos,
-        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
+        headers={
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36 (KHTML, like Gecko) "
+                           "Chrome/124.0 Safari/537.36"),
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        },
     )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def solicitar(texto, origen, destino, timeout=25):
+    """Pide una traducción a Google con reintentos y host de respaldo."""
     ultimo = None
-    for intento in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            ultimo = exc
-            if exc.code == 429:
-                time.sleep(1.2 * (intento + 1))
-                continue
-        except Exception as exc:
-            ultimo = exc
-        if intento < 2:
-            time.sleep(0.7 * (intento + 1))
+    for host in HOSTS:
+        for intento in range(3):
+            try:
+                return _pedir(host, texto, origen, destino, timeout)
+            except urllib.error.HTTPError as exc:
+                ultimo = exc
+                # 429 = demasiadas peticiones: esperar antes de insistir.
+                espera = 1.2 * (intento + 1) if exc.code == 429 else 0.5 * (intento + 1)
+            except Exception as exc:
+                ultimo = exc
+                espera = 0.7 * (intento + 1)
+            if intento < 2:
+                time.sleep(espera)
     raise RuntimeError(f"Google Translate no respondió: {ultimo}")
 
 
@@ -113,6 +133,8 @@ class TraductorGoogle:
         self.cache_path = cache_path
         self.timeout = timeout
         self._cache = {}
+        self.fallos = 0
+        self.ultimo_error = ""
         self._cargar()
 
     def _cargar(self):
@@ -123,13 +145,23 @@ class TraductorGoogle:
             with open(self.cache_path, "r", encoding="utf-8") as f:
                 datos = json.load(f)
             if isinstance(datos, dict):
-                self._cache = dict(datos)
+                # Descarta "traducciones" idénticas al original: son respuestas
+                # fallidas o líneas que Google devolvió sin tocar. Si se
+                # guardaran, envenenarían la memoria para futuras corridas.
+                self._cache = {
+                    k: v for k, v in dict(datos).items()
+                    if str(v).strip() and clave(k) != clave(v)
+                }
         except Exception:
             self._cache = {}
         return self._cache
 
     def cache(self):
         return self._cache
+
+    def guardar(self, cache=None):
+        """Persiste la memoria de traducción (compatibilidad con la UI)."""
+        self._guardar(self._cache if cache is None else cache)
 
     def _guardar(self, cache):
         self._cache = cache
@@ -142,26 +174,42 @@ class TraductorGoogle:
         except Exception:
             pass
 
+    @staticmethod
+    def _lineas(data):
+        return "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).split("\n")
+
     def _una(self, texto, origen, destino):
         data = solicitar(texto, origen, destino, timeout=self.timeout)
-        lineas = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).split("\n")
+        lineas = self._lineas(data)
         while lineas and not lineas[-1].strip():
             lineas.pop()
         return lineas[0].strip() if lineas and lineas[0].strip() else str(texto or "").strip()
 
     def _lote(self, lineas, origen, destino):
         data = solicitar("\n".join(lineas), origen, destino, timeout=self.timeout)
-        lineas_out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).split("\n")
+        lineas_out = self._lineas(data)
         while lineas_out and not lineas_out[-1].strip():
             lineas_out.pop()
         if len(lineas_out) == len(lineas):
             return lineas_out
-        return [self._una(l, origen, destino) for l in lineas]
+        # Google a veces une varias líneas en una sola frase. En ese caso se
+        # pide cada línea por separado para no perder texto.
+        salida = []
+        for l in lineas:
+            try:
+                salida.append(self._una(l, origen, destino))
+            except Exception as exc:
+                self.fallos += 1
+                self.ultimo_error = str(exc)
+                salida.append(None)
+        return salida
 
     def traducir(self, lineas, origen, destino, terminos=(), progreso=None, umbral=8000):
         lineas = [re.sub(r"\s+", " ", str(x or "")).strip() for x in lineas]
         if not lineas:
             return []
+        self.fallos = 0
+        self.ultimo_error = ""
         cache = self._cargar()
         salidas = [None] * len(lineas)
         pendientes, vistos = [], set()
@@ -179,25 +227,37 @@ class TraductorGoogle:
             pendientes.append((texto, i))
         traducciones = {}
         orden = [p[0] for p in pendientes]
-        hecho = 0
-        for ventana in ventanas(orden):
+        grupos = ventanas(orden)
+        for hecho, ventana in enumerate(grupos, 1):
             masked = [enmascarar(l, terminos)[0] for l in ventana]
-            respuestas = self._lote(masked, origen, destino)
+            try:
+                respuestas = self._lote(masked, origen, destino)
+            except Exception as exc:
+                self.fallos += len(ventana)
+                self.ultimo_error = str(exc)
+                respuestas = [None] * len(ventana)
             for l, tr in zip(ventana, respuestas):
+                if tr is None:
+                    continue
                 traducciones[clave(l)] = desenmascarar(tr, terminos)
-            hecho += 1
             if progreso:
-                progreso(84 + 4 * hecho / max(1, len(orden)), f"Traduciendo al {destino or 'idioma'}...")
-        if pendientes:
-            for texto, i in pendientes:
-                salidas[i] = traducciones[clave(texto)]
+                progreso(84 + 4 * hecho / max(1, len(grupos)),
+                         f"Traduciendo al {destino or 'idioma'}...")
+        if pendientes and not traducciones:
+            raise RuntimeError(
+                self.ultimo_error or "Google Translate no devolvió ninguna traducción.")
+        for texto, i in pendientes:
+            traduccion = traducciones.get(clave(texto))
+            if traduccion is not None:
+                salidas[i] = traduccion
         for i, texto in enumerate(lineas):
             if not texto or salidas[i] is not None:
                 continue
             salidas[i] = traducciones.get(clave(texto), texto)
-        if pendientes:
-            for texto, i in pendientes:
-                cache[clave(texto)] = traducciones[clave(texto)]
+        if traducciones:
+            for texto, _ in pendientes:
+                traduccion = traducciones.get(clave(texto))
+                if traduccion is not None and clave(traduccion) != clave(texto):
+                    cache[clave(texto)] = traduccion
             self._guardar(cache)
         return salidas
-

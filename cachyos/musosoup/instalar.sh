@@ -4,7 +4,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SUITE="$(cd "$HERE/../.." && pwd)"
+SUITE="$(cd "$HERE/.." && pwd)"
 PREFIX="${PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/MusoSoup}"
 PYTHON="${PYTHON:-python3}"
 
@@ -43,8 +43,9 @@ fi
 
 # ── 2. Copiar la app ────────────────────────────────────────
 log "Copiando la aplicación"
-cp -a "$SUITE/musosoup/musosoup_diario.py" "$SUITE/musosoup/musosoup_ui.py" "$PREFIX/"
-cp -a "$SUITE/musosoup/musosoup_config.example.json" "$PREFIX/musosoup_config.example.json"
+cp -a "$SUITE/musosoup/musosoup_diario.py" "$PREFIX/"
+cp -a "$SUITE/musosoup/musosoup_ui.py" "$PREFIX/"
+cp -a "$SUITE/musosoup/organizador_inteligente.py" "$PREFIX/"
 cp -a "$SUITE/musosoup/requirements.txt" "$PREFIX/requirements.txt"
 cp -a "$HERE/verificar.py" "$PREFIX/verificar.py"
 

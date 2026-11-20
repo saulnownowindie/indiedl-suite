@@ -23,21 +23,21 @@ mkdir -p "$PREFIX"
 if command -v pacman >/dev/null 2>&1; then
   log "Dependencias del sistema (pacman / CachyOS)"
   sudo pacman -S --needed --noconfirm python tk ffmpeg xdg-utils \
-    xdg-user-dirs desktop-file-utils \
+    xdg-user-dirs desktop-file-utils git nodejs npm \
     fontconfig ttf-liberation ttf-dejavu noto-fonts || true
   # Diálogos nativos en KDE (opcional)
   sudo pacman -S --needed --noconfirm kdialog || true
 elif command -v dnf >/dev/null 2>&1; then
   log "Dependencias del sistema (dnf)"
   sudo dnf install -y python3 python3-pip python3-tkinter xdg-utils \
-    desktop-file-utils xdg-user-dirs \
+    desktop-file-utils xdg-user-dirs git nodejs npm \
     fontconfig liberation-sans-fonts dejavu-sans-fonts \
     google-noto-sans-mono-fonts ffmpeg-free || true
 elif command -v apt >/dev/null 2>&1; then
   log "Dependencias del sistema (apt)"
   sudo apt-get update -qq
   sudo apt-get install -y -qq python3 python3-pip python3-tk python3-venv \
-    ffmpeg xdg-utils desktop-file-utils xdg-user-dirs \
+    ffmpeg xdg-utils desktop-file-utils xdg-user-dirs git nodejs npm \
     fonts-liberation fonts-dejavu fonts-noto-mono zenity || true
 else
   log "No detecté pacman/dnf/apt. Asegurate de tener Python, Tk, ffmpeg y xdg-utils."
@@ -63,6 +63,25 @@ if ! "$PREFIX/venv/bin/python" -m pip install --quiet -r "$PREFIX/requirements.t
   echo "Si tu Python es muy nuevo y falta algún wheel, probá con una versión" >&2
   echo "anterior del intérprete:  PYTHON=python3.13 ./instalar.sh" >&2
   exit 1
+fi
+
+# ── 3b. Proveedor de PO token (YouTube) ────────────────────
+# El plugin de Python necesita el script generador de tokens. Se instala en la
+# ruta por defecto que busca yt-dlp: ~/bgutil-ytdlp-pot-provider.
+log "Proveedor de PO token para YouTube"
+POT_DIR="${POT_DIR:-$HOME/bgutil-ytdlp-pot-provider}"
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  POT_VERSION="${POT_VERSION:-2.0.2}"
+  if [ ! -d "$POT_DIR/.git" ]; then
+    git clone --depth 1 --single-branch --branch "$POT_VERSION" \
+      https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git "$POT_DIR" || true
+  fi
+  if [ -d "$POT_DIR/server" ]; then
+    (cd "$POT_DIR/server" && npm ci --silent && npx tsc) || \
+      log "No se pudo compilar el proveedor POT; YouTube podría pedir verificación."
+  fi
+else
+  log "Sin Node/npm/git: el proveedor POT no se instaló (YouTube podría pedir verificación)."
 fi
 
 # ── 4. Parches Linux ────────────────────────────────────────

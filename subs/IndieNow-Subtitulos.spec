@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('app/palabras_es.txt.gz', '.')]
 binaries = []
 hiddenimports = ['tkinter', 'PIL', 'numpy']
 tmp_ret = collect_all('faster_whisper')

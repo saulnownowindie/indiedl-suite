@@ -12,6 +12,7 @@ echo
 echo "  1. Descargador  (Indie Now DL)"
 echo "  2. Subtítulos   (DaVinci Resolve)"
 echo "  3. MusoSoup     (guiones)"
+echo "  4. Copy Pasta V2 (portapapeles en Resolve)"
 echo
 
 "$HERE/descargador/instalar.sh" || {
@@ -29,7 +30,19 @@ echo
   exit 1
 }
 
+# Copy Pasta V2 es opcional: solo tiene sentido si usás DaVinci Resolve.
+if [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/DaVinciResolve" ] || [ -d /opt/resolve ]; then
+  "$HERE/copypasta/instalar.sh" || {
+    echo "AVISO: falló Copy Pasta V2. El resto de la suite quedó instalado." >&2
+    echo "Reintentá solo con: $HERE/copypasta/instalar.sh" >&2
+  }
+else
+  echo
+  echo "Copy Pasta V2 omitido: no detecté DaVinci Resolve instalado."
+  echo "Cuando lo tengas: $HERE/copypasta/instalar.sh"
+fi
+
 echo
 echo "============================================================"
-echo "  Listo: las tres herramientas están instaladas."
+echo "  Listo: la suite quedó instalada."
 echo "============================================================"

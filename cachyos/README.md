@@ -17,8 +17,9 @@ Eso instala, en orden:
 | App | Destino | Lanzador |
 |---|---|---|
 | Indie Now DL | `~/.local/share/IndieDL` | `indiedl` / menú |
-| Indie Now Subtítulos | `~/.local/share/Subs-Now` | `subs-now` / menú |
+| Indie Now Subtítulos | `~/.local/share/Subs-Now` | `subs-now` / menú / Scripts de Resolve |
 | MusoSoup | `~/.local/share/MusoSoup` | `musosoup` / menú |
+| Copy Pasta V2 | `.../DaVinciResolve/Fusion/Scripts/Utility/Copy Pasta V2` | Scripts de Resolve |
 
 También podés instalar solo una:
 
@@ -26,6 +27,7 @@ También podés instalar solo una:
 ./descargador/instalar.sh
 ./subs/instalar.sh
 ./musosoup/instalar.sh
+./copypasta/instalar.sh
 ```
 
 ## Qué instala en el sistema
@@ -34,6 +36,7 @@ Con `pacman`:
 
 - `python`, `tk`, `ffmpeg`, `xdg-utils`, `xdg-user-dirs`, `desktop-file-utils`
 - `fontconfig`, `ttf-liberation`, `ttf-dejavu`, `noto-fonts`
+- `wl-clipboard` y `xclip` (portapapeles de Copy Pasta V2: Wayland y X11)
 - `kdialog` (diálogos nativos de KDE; opcional)
 - `libreoffice-fresh` (solo para MusoSoup, para convertir `.doc` viejos)
 
@@ -41,10 +44,10 @@ Cada app crea su propio `venv` dentro de su carpeta en `~/.local/share`.
 
 ## Qué parchea cada app
 
-> Nota de dependencias: los tres instaladores crean un `venv` propio por app.
+> Nota de dependencias: cada instalador crea un `venv` propio por app.
 > Solo **Subtítulos** instala `torch`/`onnxruntime`/`ctranslate2` (la
 > transcripción). El descargador y MusoSoup instalan wheels livianos y nunca
-> fallan por falta de wheels de ML.
+> fallan por falta de wheels de ML. **Copy Pasta V2** solo instala Pillow.
 
 ### Descargador (`descargador/parche.py`)
 
@@ -100,6 +103,8 @@ indiedl-cookies                                   # refresco manual
 - Rutas de scripting de Resolve → `/opt/resolve/Developer/Scripting` y
   `/opt/resolve/libs/Fusion/fusionscript.so`.
 - `os.startfile` → `xdg-open`.
+- Diálogos de buscar/guardar archivos → selector nativo del escritorio
+  (`kdialog` en KDE, `zenity` en GTK) en vez del selector genérico de Tk.
 - Fuentes → Liberation/DejaVu/Noto.
 - CUDA: agrega `lib/` de los paquetes NVIDIA y `LD_LIBRARY_PATH` en Linux.
 - Fallback de reportes de verificación a `$XDG_DATA_HOME` en vez de
@@ -121,6 +126,22 @@ No necesita parche: la versión actual ya es multiplataforma.
 - `pywin32` está marcado como dependencia solo de Windows.
 - Apertura de archivos/audio con `xdg-open` (se corrigió `_play_audio`,
   que llamaba a `os.startfile` directamente y fallaba en Linux).
+
+### Copy Pasta V2 (`copypasta/instalar.sh`)
+
+Es un plugin de DaVinci Resolve (copiar frame al portapapeles y pegar
+imágenes en la timeline). La versión original solo trae asistente de
+PowerShell para Windows y un Lua con rutas `C:\...`; en Linux no arrancaba.
+
+- `CopyPastaHelper.py` reemplaza a `CopyPastaHelper.ps1` y habla el mismo
+  protocolo de archivos petición/respuesta.
+- Portapapeles: `wl-clipboard` para Wayland y `xclip` para X11/XWayland
+  (Resolve corre en XWayland; KWin sincroniza ambos).
+- `parche_copypasta.py` convierte el Lua original: rutas `/`, `xdg-open`,
+  `os.execute`, `mkdir -p`, sin PowerShell ni `cmd /c`.
+- Pillow va en un `venv` propio del plugin; no toca el venv de Subtítulos.
+
+Se instala en el menú **Workspace → Scripts → Copy Pasta V2** de Resolve.
 
 ## Comparar, calibrar y medir (también en Linux)
 
@@ -183,8 +204,15 @@ Los parches son idempotentes: reinstalar no vuelve a modificar los archivos.
   Después de la primera instalación, el temporizador lo mantiene solo.
 - **DaVinci Resolve en Linux**: la app de subtítulos necesita Resolve
   instalado en `/opt/resolve` y abierto con un proyecto y una timeline.
-  El menú *Fusion → Scripts* de Resolve en Linux es distinto al de Windows;
-  por eso el lanzador es independiente (`subs-now`).
+  El instalador deja un lanzador de Linux en
+  `Workspace → Scripts → Utility → Indie Now - Subtitulos` (el que venía de
+  Windows buscaba `%LOCALAPPDATA%` y `pythonw.exe`, por eso decía "no está
+  instalado"). También reemplaza cualquier copia vieja del launcher de
+  Windows que haya quedado en otras carpetas de scripts (por ejemplo
+  `Scripts/Edit/SubsSaul.py`), respaldándola como `.bak-fecha`; si no, ese
+  acceso del menú seguía mostrando el mismo error. Reiniciá Resolve después
+  de instalar para que refresque el menú Scripts. También podés abrir la app
+  sin Resolve con `subs-now`.
 - **Python**: CachyOS trae Python reciente (3.13+). **Subtítulos** es la única
   app que necesita paquetes pesados (`torch`, `onnxruntime`, `ctranslate2`);
   si `pip` no encuentra wheels para la versión de Python que trae tu ISO,
@@ -208,6 +236,7 @@ O por app:
 ./descargador/desinstalar.sh
 ./subs/desinstalar.sh
 ./musosoup/desinstalar.sh
+./copypasta/desinstalar.sh
 ```
 
 ## Estructura
@@ -228,11 +257,18 @@ cachyos/
 │  ├─ instalar.sh
 │  ├─ desinstalar.sh
 │  ├─ parche.py
-│  └─ SubsSaul.linux.py   Launcher de Resolve para Linux
-└─ musosoup/
+│  ├─ SubsSaul.linux.py      Launcher para la consola de Fusion
+│  └─ IndieNowSubsResolve.py Launcher del menú Scripts de Resolve
+├─ musosoup/
+│  ├─ instalar.sh
+│  ├─ desinstalar.sh
+│  └─ verificar.py         Comprobación de compatibilidad
+└─ copypasta/
    ├─ instalar.sh
    ├─ desinstalar.sh
-   └─ verificar.py         Comprobación de compatibilidad
+   ├─ CopyPastaHelper.py   Asistente de portapapeles (Linux)
+   ├─ parche_copypasta.py  Convierte el Lua original
+   └─ vendor/              Copia del plugin original de Windows
 ```
 
 > Los instaladores usan `pacman` si está disponible y caen a `dnf`/`apt`

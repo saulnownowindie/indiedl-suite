@@ -1,0 +1,9 @@
+return {
+  saveDir = [[C:\Users\Administrator\Documents\Davinci Resolve Copy Pasta V2]],
+  pasteColor = "Blue",
+  lastPreset = "--- Custom ---",
+  keepOriginal = true,
+  keepAlpha = true,
+  imageFormat = "auto",
+  copyAlpha = false
+}

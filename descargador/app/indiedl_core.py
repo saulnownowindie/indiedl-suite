@@ -1608,6 +1608,11 @@ def run_download(url, mode, folder, cfg, q, quality, cancel, section=None, image
             opts.pop("http_chunk_size", None)
         if ff:
             opts["ffmpeg_location"] = ff
+        if ("youtube.com" in str(url).lower() or "youtu.be" in str(url).lower()) and shutil.which("node"):
+            # yt-dlp necesita un runtime JS para los desafíos de YouTube y para
+            # generar el PO token (bgutil). Por defecto sólo habilita deno, que
+            # casi nunca está instalado; node sí suele estarlo.
+            opts["js_runtimes"] = {"node": {}}
         if "youtube.com" in str(url).lower() or "youtu.be" in str(url).lower():
             # Refresca el archivo propio filtrado sólo si está vencido/viejo.
             # Es barato (no lee el navegador salvo que haga falta) y evita

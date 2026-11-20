@@ -429,6 +429,40 @@ class App(ctk.CTk):
         except Exception:
             pass
 
+     # ▼▼▼ PEGA AQUÍ EL NUEVO MÉTODO ▼▼▼
+    def _finalizar_lote(self):
+        """Restaura la UI cuando el lote termina o falla catastróficamente."""
+        self.busy = False
+        self.cancel.clear()
+        
+        # 1. Restaurar el botón principal
+        try:
+            self.btn.configure(
+                text="⬇  DESCARGAR", 
+                state="normal", 
+                fg_color=YEL, 
+                text_color=BLACK, 
+                command=self.start
+            )
+        except Exception:
+            pass
+
+        # 2. Cambiar el estado de la píldora superior
+        self._set_status("●  LISTO", GREEN)
+
+        # 3. Revisar si algún item de la lista se quedó en "En espera" (porque el worker falló)
+        if hasattr(self, "batch_items_ui"):
+            for ui in self.batch_items_ui:
+                try:
+                    st = ui["status"].cget("text")
+                    if st in ("En espera", "Descargando"):
+                        # Si se quedó colgado, lo marcamos como cancelado/error
+                        ui["status"].configure(text="Cancelado/Error", text_color=RED)
+                        ui["icon"].configure(text="✖", text_color=RED)
+                except Exception:
+                    pass
+    # ▲▲▲ FIN DEL NUEVO MÉTODO ▲▲▲
+
     def _on_close(self):
         try:
             if getattr(self, "busy", False):
@@ -1153,6 +1187,9 @@ class App(ctk.CTk):
                             "socket_timeout": 10, "retries": 0, "extractor_retries": 0,
                             "paths": {"temp": str(TEMP_DIR)}}
                     opts.update(yt_cookie_opts(url, self.cfg))
+                    if (("youtube.com" in (url or "").lower() or "youtu.be" in (url or "").lower())
+                            and shutil.which("node")):
+                        opts["js_runtimes"] = {"node": {}}
                     try:
                         with yt_dlp.YoutubeDL(opts) as ydl:
                             info = ydl.extract_info(url, download=False)
@@ -2070,56 +2107,79 @@ class App(ctk.CTk):
         self.url.focus()
 
     def poll(self):
+        # Este método es el corazón de la comunicación con el hilo de descarga
         try:
             while True:
-                ev = self.q.get_nowait()
-                kind = ev[0]
-                if not self.busy and kind in ("stage", "prog", "log", "note", "warn", "batch_ui"):
-                    # Eventos tardíos de una descarga ya cerrada: no tocar la UI.
+                try:
+                    msg = self.q.get_nowait()
+                except queue.Empty:
+                    break
+
+                if not msg:
                     continue
-                if kind == "stage":
-                    _, idx, text = ev
-                    self.set_stage(idx, text)
-                elif kind == "batch_ui":
-                    _, idx, state, text = ev
-                    if hasattr(self, "batch_items_ui") and idx < len(self.batch_items_ui):
-                        item_ui = self.batch_items_ui[idx]
-                        if state == "downloading":
-                            item_ui["icon"].configure(text="⏳", text_color=YEL)
-                            item_ui["status"].configure(text=text, text_color=YEL)
-                        elif state == "done":
-                            item_ui["icon"].configure(text="✓", text_color=GREEN)
-                            item_ui["status"].configure(text=text, text_color=GREEN)
-                        elif state == "error":
-                            item_ui["icon"].configure(text="✕", text_color=RED)
-                            item_ui["status"].configure(text=text, text_color=RED)
-                elif kind == "prog":
-                    _, p, sp, eta, dl, tot, n, total = ev
+
+                tipo = msg[0]
+                
+                if tipo == "log":
+                    self.add_log(msg[1])
+                elif tipo == "stage":
+                    self.set_stage(msg[1], msg[2] if len(msg) > 2 else None)
+                elif tipo == "stat":
+                    if msg[1] in self.stat:
+                        self.stat[msg[1]].configure(text=str(msg[2]))
+                elif tipo == "progress":
+                    self._set_rbar(msg[1])
+                    if len(msg) > 2 and hasattr(self, "p_sub"):
+                        self.p_sub.configure(text=msg[2])
+                elif tipo == "prog":
+                    # El core emite "prog" (no "progress"): sin esto se pierde
+                    # el porcentaje, la velocidad y el ETA de cada descarga.
+                    _, p, sp, eta, dl, tot, n, total = msg
                     if 0 <= self.stage < len(self.rows):
                         bar = self.rows[self.stage]["bar"]
                         if self.stage == 1:
                             self._set_bar_smooth(bar, p)
-                            self.rows[self.stage]["pc"].configure(text=f"{int(round(max(0.0, min(1.0, p)) * 100))}%")
+                            self.rows[self.stage]["pc"].configure(
+                                text=f"{int(round(max(0.0, min(1.0, p)) * 100))}%")
                         self._set_rbar((self.stage + max(0.0, min(1.0, p))) / max(1, len(STAGES)))
                     self.stat["sp"].configure(text=fb(sp) + "/s" if sp else "-")
                     self.stat["eta"].configure(text=ft(eta) if eta else "-")
                     self.stat["sz"].configure(text=fb(tot) if tot else fb(dl))
                     self.stat["fi"].configure(text=f"{n}/{total}" if total else "-")
-                elif kind == "log":
-                    self.add_log(ev[1])
-                elif kind == "note":
-                    self.p_msg.configure(text=ev[1], text_color=YEL)
-                elif kind == "warn":
-                    self._last_warn = ev[1]
-                    self.p_msg.configure(text=ev[1], text_color=YEL)
-                elif kind == "done":
-                    _, folder, title = ev
-                    self.finish(folder, title)
-                elif kind == "err":
-                    self.finish_error(ev[1])
-        except queue.Empty:
-            pass
-        self.after(100, self.poll)
+                elif tipo == "note":
+                    self.p_msg.configure(text=msg[1], text_color=YEL)
+                elif tipo == "warn":
+                    self._last_warn = msg[1]
+                    self.p_msg.configure(text=msg[1], text_color=YEL)
+                
+                # ▼▼▼ CORRECCIÓN PARA LA COLA DEL LOTE ▼▼▼
+                elif tipo == "batch_ui":
+                    idx, estado, texto = msg[1], msg[2], msg[3]
+                    if hasattr(self, "batch_items_ui") and idx < len(self.batch_items_ui):
+                        ui = self.batch_items_ui[idx]
+                        ui["status"].configure(text=texto)
+                        if estado == "downloading":
+                            ui["status"].configure(text_color=YEL)
+                            ui["icon"].configure(text="▼", text_color=YEL)
+                        elif estado == "done":
+                            ui["status"].configure(text_color=GREEN)
+                            ui["icon"].configure(text="✓", text_color=GREEN)
+                        elif estado == "error":
+                            ui["status"].configure(text_color=RED)
+                            ui["icon"].configure(text="✕", text_color=RED)
+                # ▲▲▲ FIN DE LA CORRECCIÓN ▲▲▲
+
+                elif tipo == "done":
+                    self.finish(msg[1], msg[2])
+                elif tipo == "err":
+                    self.finish_error(msg[1])
+
+        except Exception as e:
+            import traceback
+            log(f"Error procesando mensaje en poll: {e}\n{traceback.format_exc()}")
+        finally:
+            # ESTO ES VITAL: Siempre, pase lo que pase, volver a programar el poll
+            self.after(100, self.poll)
 
     def finish(self, folder, title):
         self.busy = False
@@ -2155,6 +2215,18 @@ class App(ctk.CTk):
         self.cfg["last_saved"] = folder
         save_cfg(self.cfg)
         self.prepend_hist(item)
+
+        # ▼▼▼ LIMPIEZA DE LA COLA DEL LOTE ▼▼▼
+        if getattr(self, "batch_mode", False) and hasattr(self, "batch_items_ui"):
+            for ui in self.batch_items_ui:
+                try:
+                    st = ui["status"].cget("text")
+                    if st in ("En espera", "Descargando..."):
+                        ui["status"].configure(text="Cancelado", text_color=GRAY)
+                        ui["icon"].configure(text="■", text_color=GRAY)
+                except Exception:
+                    pass
+        # ▲▲▲ FIN DE LA LIMPIEZA ▲▲▲
 
         # 3) Recién cuando los pasos terminaron se muestra el estado final.
         delay = 60 * max(0, len(self.rows) - 1) + 160
@@ -2201,7 +2273,8 @@ class App(ctk.CTk):
         self.btn.configure(state="normal", text="⬇  DESCARGAR")
         cancelled = "cancelado" in str(err).lower()
         self.p_msg.configure(text="" if cancelled else err, text_color=RED)
-        # Actualizar estado de los items de la cola (no dejar "Descargando")
+        
+        # ▼▼▼ LIMPIEZA DE LA COLA DEL LOTE ▼▼▼
         if getattr(self, "batch_mode", False) and hasattr(self, "batch_items_ui"):
             for ui in self.batch_items_ui:
                 try:
@@ -2212,6 +2285,8 @@ class App(ctk.CTk):
                         ui["icon"].configure(text="■" if cancelled else "✕", text_color=GRAY if cancelled else RED)
                 except Exception:
                     pass
+        # ▲▲▲ FIN DE LA LIMPIEZA ▲▲▲
+
         if 0 <= self.stage < len(self.rows):
             self.rows[self.stage]["ic"].configure(fg_color="#DDD" if cancelled else RED, border_width=0)
             self.rows[self.stage]["il"].configure(text="■" if cancelled else "✕",

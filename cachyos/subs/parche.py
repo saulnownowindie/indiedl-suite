@@ -34,6 +34,10 @@ def apply(name: str, text: str, subs: list, required_any: bool = False) -> tuple
             pat = re.compile(old, re.DOTALL)
             new_text, n = pat.subn(new, text)
         else:
+            # Idempotencia: si el reemplazo ya está aplicado, no volver a
+            # insertarlo (evita duplicar líneas al reinstalar/parchear).
+            if new in text:
+                continue
             if old in text:
                 new_text = text.replace(old, new, 1)
                 n = 1
@@ -90,6 +94,15 @@ except Exception:
             os.add_dll_directory(os.path.dirname(lib))
         except Exception:
             pass"""),
+
+        # Selector de archivos nativo (KDE/GNOME) en vez del diálogo de Tk.
+        # Se engancha antes de crear la interfaz para que afecte a todos los
+        # botones de buscar/guardar (guion, SRT, exportar Text+, comparar…).
+        ("""    backend = Backend()
+    root = tk.Tk()""",
+         """    backend = Backend()
+    root = tk.Tk()
+    pc.patch_tkinter_dialogs()"""),
     ]
 
     text, n = apply(p.name, text, subs, required_any=True)
@@ -184,7 +197,26 @@ def patch_gpu_runtime(p: Path) -> bool:
     text = p.read_text(encoding="utf-8")
     orig = text
 
-    new_body = '''def preparar_cuda() -> list[str]:
+    new_body = '''def _precargar_libs_linux(rutas: list[Path]) -> list:
+    """Carga CUDA 12 con ctypes porque LD_LIBRARY_PATH ya no surte efecto."""
+    import ctypes
+
+    manejadores = []
+    for nombre in ("libcublasLt.so.12", "libcublas.so.12", "libcudnn.so.9"):
+        for ruta in rutas:
+            candidato = ruta / nombre
+            if not candidato.is_file():
+                continue
+            try:
+                manejadores.append(
+                    ctypes.CDLL(str(candidato), mode=ctypes.RTLD_GLOBAL))
+                break
+            except OSError:
+                continue
+    return manejadores
+
+
+def preparar_cuda() -> list[str]:
     """Registra librerías CUDA del instalador o de los paquetes NVIDIA."""
     app = _app_dir()
     bases = [app / "cuda-runtime", app.parent / "cuda-runtime"]
@@ -223,6 +255,7 @@ def patch_gpu_runtime(p: Path) -> bool:
     if os.name != "nt":
         os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(
             [str(p) for p in rutas] + [os.environ.get("LD_LIBRARY_PATH", "")])
+        cargadores.extend(_precargar_libs_linux(rutas))
     global _DLL_HANDLES
     _DLL_HANDLES = cargadores
     return [str(p) for p in rutas]
@@ -293,7 +326,8 @@ def instalar_launcher_linux(here: Path) -> bool:
 # dejar una instalación de Linux a medias y silenciosa.
 # ─────────────────────────────────────────────────────────────
 REQUERIDO = {
-    "subtitulos.py": ["pc.set_dpi_aware()", "pc.resolve_scripting_paths()"],
+    "subtitulos.py": ["pc.set_dpi_aware()", "pc.resolve_scripting_paths()",
+                      "pc.patch_tkinter_dialogs()"],
     "subtitulos_ui.py": ["pc.open_path("],
     "indie_ui.py": ["pc.font_file("],
     "gpu_runtime.py": ["LD_LIBRARY_PATH"],

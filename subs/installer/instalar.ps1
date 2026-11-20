@@ -215,6 +215,11 @@ Paso '5/6  Archivos de la aplicacion'
 Get-ChildItem (Join-Path $RepoDir 'app') -Filter *.py | ForEach-Object {
     Copy-Item $_.FullName $SubsDir -Force
 }
+# Vocabulario espanol: sin este archivo el guion gana siempre sobre el audio.
+$palabras = Join-Path $RepoDir 'app\palabras_es.txt.gz'
+if (Test-Path $palabras) {
+    Copy-Item $palabras $SubsDir -Force
+}
 # El .bat permite exportar los Text+ corregidos sin abrir la interfaz.
 $batExportar = Join-Path $RepoDir 'EXPORTAR_TEXTPLUS.bat'
 if (Test-Path $batExportar) {

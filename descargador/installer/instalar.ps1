@@ -171,6 +171,48 @@ function Asegurar-FFmpeg {
     return $false
 }
 
+function Asegurar-POT {
+    # Proveedor de PO token para YouTube: sin él, yt-dlp recibe el mensaje
+    # "Sign in to confirm you're not a bot" en videos con SABR.
+    Refrescar-Ruta
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if (-not (Get-Command node -ErrorAction SilentlyContinue) -and $winget) {
+        Detalle 'Instalando Node.js (proveedor de PO token)...'
+        & $winget.Source install --id OpenJS.NodeJS.LTS -e --scope user --silent `
+            --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+        Refrescar-Ruta
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue) -and $winget) {
+        Detalle 'Instalando Git (proveedor de PO token)...'
+        & $winget.Source install --id Git.Git -e --scope user --silent `
+            --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+        Refrescar-Ruta
+    }
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $git -or -not $node) {
+        Aviso 'Falta Git o Node.js: YouTube podria pedir verificacion (PO token).'
+        return $false
+    }
+    $pot = Join-Path $env:USERPROFILE 'bgutil-ytdlp-pot-provider'
+    if (-not (Test-Path (Join-Path $pot '.git'))) {
+        Detalle 'Descargando el proveedor de PO token...'
+        & $git.Source clone --depth 1 --single-branch --branch 2.0.2 `
+            https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git $pot | Out-Null
+    }
+    $server = Join-Path $pot 'server'
+    if (Test-Path $server) {
+        Detalle 'Compilando el proveedor de PO token...'
+        Push-Location $server
+        & npm ci --silent | Out-Null
+        & npx tsc | Out-Null
+        Pop-Location
+        return $true
+    }
+    Aviso 'No se pudo preparar el proveedor de PO token.'
+    return $false
+}
+
 function Nuevo-Acceso {
     param([string]$Ruta, [string]$Destino, [string]$Argumentos, [string]$Carpeta, [string]$Descripcion)
     try {
@@ -228,7 +270,8 @@ if (Test-Path $VenvPy) {
 
 Paso '4/6  Dependencias'
 Instalar-Requisitos
-Bien 'customtkinter, Pillow, yt-dlp, gallery-dl, imageio-ffmpeg'
+Bien 'customtkinter, Pillow, yt-dlp, gallery-dl, imageio-ffmpeg, bgutil (PO token)'
+Asegurar-POT | Out-Null
 
 # FIX: normaliza otra vez (venv ya existente o algo creado con etiqueta baja) y verifica
 Fix-Integrity

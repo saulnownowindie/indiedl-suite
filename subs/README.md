@@ -108,6 +108,28 @@ proyecto: cuanto más corregido esté el SRT que le pases, más se ajusta.
 En CachyOS el mismo script se invoca con `exportar-textplus`
 (en `~/.local/bin`).
 
+## Audio vs. guion y memoria de la GPU
+
+`app/palabras_es.txt.gz` es el diccionario que decide cuándo tiene razón el
+audio: si lo que se oyó es una palabra española real («piscina»), se escribe
+eso aunque el guion diga «pileta»; el guion sigue mandando en nombres propios,
+siglas, números, claquetas y palabras de enlace. El archivo se genera a partir
+de listas de frecuencias y se distribuye con la app (el instalador de Windows y
+el de CachyOS lo copian juntos). Si falta, se respeta el audio siempre que
+parezca una palabra y no haya entrado en esos casos especiales.
+
+El diccionario deriva de *FrequencyWords* (hermitdave/FrequencyWords, datos
+OpenSubtitles), bajo licencia **CC BY-SA 4.0**: se tomaron las 50 000 palabras
+más frecuentes del español, se descartaron las más frecuentes en inglés y se
+normalizaron igual que `norm()` (sin tildes). Créditos y licencia originales:
+https://github.com/hermitdave/FrequencyWords
+
+Whisper usa `large-v3-turbo`. Si la GPU tiene poca VRAM libre (por ejemplo,
+Resolve ocupando 3-4 GB en una RTX 2060 de 8 GB), el primer intento en
+`int8_float16` puede fallar con `CUDA failed with error out of memory`. La app
+reeintenta automáticamente en `int8` (mucho menor consumo) antes de caer a CPU;
+en el log queda registrado el cambio de modo.
+
 ## Datos locales
 
 La configuración (`subtitulos_config.json`), los logs y los SRT generados no

@@ -3,6 +3,9 @@
 # su propio venv. Instalar torch aquí sería ~3 GB que la app no usa.
 customtkinter
 yt-dlp
+# Proveedor de PO token: evita el bloqueo "Sign in to confirm you're not a bot"
+# de YouTube. Requiere Node.js >= 22 en PATH (ver instalar.sh / INSTALAR.bat).
+bgutil-ytdlp-pot-provider
 Pillow
 imageio-ffmpeg
 # Para descifrar cookies de Chromium en Linux (llavero Secret Service).

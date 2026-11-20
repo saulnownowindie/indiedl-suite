@@ -13,8 +13,36 @@ def _app_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
+def _precargar_libs_linux(rutas: list[Path]) -> list:
+    """Carga las librerías CUDA 12 antes de que ctranslate2 las busque.
+
+    En Linux, cambiar LD_LIBRARY_PATH con ``os.environ`` después de arrancar
+    Python no afecta a ``dlopen()``: el cargador guarda la variable al inicio
+    del proceso. Por eso, aunque los paquetes nvidia-*-cu12 estén instalados en
+    el venv, ctranslate2 fallaba con "Library libcublas.so.12 is not found".
+    Precargarlas con ctypes (RTLD_GLOBAL) las registra por SONAME y después
+    ``dlopen("libcublas.so.12")`` las encuentra.
+    """
+    import ctypes
+
+    manejadores = []
+    # ctranslate2 4.x está compilado contra CUDA 12 y cuDNN 9.
+    for nombre in ("libcublasLt.so.12", "libcublas.so.12", "libcudnn.so.9"):
+        for ruta in rutas:
+            candidato = ruta / nombre
+            if not candidato.is_file():
+                continue
+            try:
+                manejadores.append(
+                    ctypes.CDLL(str(candidato), mode=ctypes.RTLD_GLOBAL))
+                break
+            except OSError:
+                continue
+    return manejadores
+
+
 def preparar_cuda() -> list[str]:
-    """Registra DLL de CUDA del instalador o de los paquetes NVIDIA de Python."""
+    """Registra librerías CUDA del instalador o de los paquetes NVIDIA."""
     app = _app_dir()
     bases = [app / "cuda-runtime", app.parent / "cuda-runtime"]
     bases.extend(Path(p) / "nvidia" for p in sys.path if p and Path(p).is_dir())
@@ -30,9 +58,12 @@ def preparar_cuda() -> list[str]:
         if not base.is_dir():
             continue
         if base.name.lower() == "nvidia":
-            rutas.extend(p / "bin" for p in base.iterdir()
-                         if p.is_dir() and (p / "bin").is_dir()
-                         and "cu11" not in p.name.lower())
+            for sub in base.iterdir():
+                if not sub.is_dir() or "cu11" in sub.name.lower():
+                    continue
+                for libdir in ("bin", "lib"):
+                    if (sub / libdir).is_dir():
+                        rutas.append(sub / libdir)
         else:
             rutas.append(base)
             rutas.extend(p for p in base.rglob("*") if p.is_dir())
@@ -42,13 +73,18 @@ def preparar_cuda() -> list[str]:
     cargadores = []
     for ruta in rutas:
         try:
-            cargadores.append(os.add_dll_directory(str(ruta)))
+            if hasattr(os, "add_dll_directory"):
+                cargadores.append(os.add_dll_directory(str(ruta)))
         except (AttributeError, OSError):
             pass
     os.environ["PATH"] = os.pathsep.join(
-        [str(p) for p in rutas] + [os.environ.get("PATH", "")]
-    )
-    # Mantiene vivos los objetos de Windows que agregan directorios DLL.
+        [str(p) for p in rutas] + [os.environ.get("PATH", "")])
+    if os.name != "nt":
+        os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(
+            [str(p) for p in rutas] + [os.environ.get("LD_LIBRARY_PATH", "")])
+        cargadores.extend(_precargar_libs_linux(rutas))
+    # Mantiene vivos los objetos que registran las librerías (Windows DLL
+    # directories y CDLL de Linux).
     global _DLL_HANDLES
     _DLL_HANDLES = cargadores
     return [str(p) for p in rutas]
