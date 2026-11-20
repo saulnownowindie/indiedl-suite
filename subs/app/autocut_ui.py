@@ -7,6 +7,7 @@ escribe los cortes en la carpeta de salida.
 
 import json
 import queue
+import re
 import threading
 import traceback
 from pathlib import Path
@@ -16,6 +17,13 @@ import tkinter as tk
 
 import indie_ui as iu
 from autocut import pipeline, transcribir
+
+try:
+    import tkinterdnd2 as tkdnd
+except Exception:  # el drag&drop es opcional; la ventana sigue funcionando
+    tkdnd = None
+
+AUDIO_VIDEO = {".wav", ".mp4", ".mkv", ".mov", ".flac", ".mp3", ".m4a", ".webm"}
 
 
 class AutoCutApp:
@@ -336,21 +344,110 @@ class AutoCutApp:
 
             subprocess.Popen(["xdg-open", carpeta])
 
+    # ── arrastrar y soltar ─────────────────────────────────────
+    def _soltar(self, datos):
+        """Archivos arrastrados: crudo → busca guion y arranca solo."""
+        try:
+            archivos = list(self.root.tk.splitlist(datos))
+        except Exception:
+            archivos = [str(datos)]
+        archivos = [a for a in archivos if a]
+        if not archivos:
+            return
+        crudo = guion = None
+        srts = []
+        for a in archivos:
+            p = Path(a.strip("{}"))
+            if not p.is_file():
+                continue
+            ext = p.suffix.lower()
+            if ext in AUDIO_VIDEO and crudo is None:
+                crudo = p
+            elif ext == ".srt":
+                srts.append(p)
+            elif ext == ".json" and p.name == "palabras.json" and not self.v_out.get():
+                self.v_out.set(str(p.parent))
+        if srts:
+            # El guion es el SRT con MENOS cues (frases); el de más cues es el
+            # corte manual, que sirve como referencia para medir el WER.
+            srts.sort(key=lambda p: (_cues(p), p.name))
+            guion = srts[0]
+            if len(srts) >= 2:
+                self.v_ref.set(str(srts[-1]))
+                self._log(f"Referencia detectada: {srts[-1].name}")
+        if crudo:
+            self.v_raw.set(str(crudo))
+            if not self.v_out.get():
+                self.v_out.set(str(crudo.with_name(crudo.stem + "_Cortes-Auto")))
+            if guion is None:
+                guion = self._buscar_guion(crudo)
+            if guion:
+                self.v_guion.set(str(guion))
+                self._log(f"Arrastrado: {crudo.name}  |  Guion detectado: {guion.name}")
+                self.root.after(150, self._iniciar)
+            else:
+                self.v_status.set("Arrastraste el crudo: elegí el SRT del guion.")
+                self._log(
+                    "No encontré un SRT junto al crudo. Elegí el guion y apretá HACER CORTES."
+                )
+        elif guion:
+            self.v_guion.set(str(guion))
+            if not self.v_out.get():
+                self.v_out.set(str(guion.with_name(guion.stem + "_Cortes-Auto")))
+            self.v_status.set("Guion cargado: arrastrá también la grabación cruda.")
+        else:
+            self._log(
+                "Soltaste archivos que no reconocí. Arrastrá un wav/mp4 o un .srt."
+            )
+
+    def _buscar_guion(self, crudo):
+        carpeta = crudo.parent
+        # Primero los agrupados en frases (_ES), luego cualquier SRT con
+        # menos cues: el SRT del mismo nombre suele ser el CORTE MANUAL.
+        candidatos = [
+            carpeta / f"{crudo.stem}_ES.srt",
+            *sorted(carpeta.glob("*_ES.srt")),
+            carpeta / f"{crudo.stem}.srt",
+            *sorted(carpeta.glob("*.srt")),
+        ]
+        vistos, validos = set(), []
+        for c in candidatos:
+            if c.is_file() and c not in vistos:
+                vistos.add(c)
+                validos.append(c)
+        if not validos:
+            return None
+        return min(validos, key=lambda p: (_cues(p), p.name != f"{crudo.stem}_ES.srt"))
+
+
+def _cues(path):
+    """Cantidad de cues de un SRT (para distinguir guion de corte manual)."""
+    try:
+        return path.read_text(encoding="utf-8-sig", errors="replace").count("-->")
+    except OSError:
+        return 10**9
+
     def cerrar(self):
         self.root.destroy()
 
 
 def main():
-    root = tk.Tk()
+    root = tkdnd.Tk() if tkdnd else tk.Tk()
     iu.init_fonts(root)
     root.withdraw()
     app = AutoCutApp(root)
+    if tkdnd:
+        root.drop_target_register(tkdnd.DND_FILES)
+        root.dnd_bind("<<Drop>>", lambda ev: app._soltar(ev.data))
     root.protocol("WM_DELETE_WINDOW", app.cerrar)
     root.update_idletasks()
     root.deiconify()
     root.attributes("-alpha", 0.0)
     root.after(60, lambda: root.attributes("-alpha", 1.0))
-    app._log("Elegí la grabación cruda y el guion, después apretá HACER CORTES.")
+    app._log(
+        "Arrastrá la grabación cruda acá y arranca sola. También podés elegir\n"
+        "los archivos a mano y apretar HACER CORTES."
+    )
     root.mainloop()
 
 
