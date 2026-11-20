@@ -134,3 +134,42 @@ en el log queda registrado el cambio de modo.
 
 La configuración (`subtitulos_config.json`), los logs y los SRT generados no
 se versionan. Hay un `app/subtitulos_config.json.example` como referencia.
+
+## Auto-corte desde el guion (experimental)
+
+`app/autocut/` genera los **cortes base** a partir de la grabación cruda y el
+guion, con la misma regla que el resto del suite: **el audio manda en los
+tiempos, el guion manda en el texto, los nombres, los números y la ortografía**.
+
+1. Transcribir el crudo (faster_whisper `large-v3-turbo`, VAD, palabra por
+   palabra):
+
+   ```bash
+   python -m autocut.transcribir --wav "<crudo.wav>" --salida palabras.json
+   ```
+
+2. Alinear y decidir los cortes:
+
+   ```bash
+   cd app
+   python -m autocut --wav "<crudo.wav>" --words palabras.json \
+       --guion "<guion.srt>" --salida ./Cortes-Auto \
+       [--ref "<corte_manual.srt>"] [--volumen]
+   ```
+
+Salidas: `cortes.srt` (texto del guion con los tiempos del ASR), `cortes.csv`
+(entrada/salida/duración/texto), `cortes.json`, `seleccion.json` e
+`informe.txt` (WER contra el corte manual, si se pasa `--ref`).
+
+Cómo decide: alineación DP global palabra a palabra; entre tomas repetidas
+gana la **última** (bonus creciente según la posición en el crudo, sin reglas
+ad-hoc); `--volumen` añade el nivel local para descartar lecturas en bajo
+volumen. Los cortes caen en pausas mayores a 0,40 s y al final de frase, con
+0,10 s antes y 0,20 s después de margen.
+
+Validado sobre los proyectos del 18/11: coincidencia de texto de **224/224**
+palabras (Cuarteto) y **257/257** (URSS) contra los SRT cortados a mano. Los
+tiempos están en la escala del archivo crudo: si aplicás *time compression* en
+Resolve, hacelo después de importar estos cortes. El módulo no importa
+DaVinci Resolve ni tkinter, así que funciona con cualquier Python con
+`numpy` y un venv que tenga `faster_whisper`.
