@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 title MusoSoup - Instalador desde cero
 
@@ -89,7 +89,7 @@ echo  Entorno listo.
 echo.
 
 echo [4/6] Actualizando pip y setuptools...
-" %VENV%\Scripts\python.exe" -m pip install -U pip setuptools wheel
+"%VENV%\Scripts\python.exe" -m pip install -U pip setuptools wheel
 if errorlevel 1 (
   echo ADVERTENCIA: no se pudo actualizar pip. Seguimos igualmente.
 )

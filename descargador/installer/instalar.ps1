@@ -283,7 +283,11 @@ if (Probar-Escritura) {
 }
 
 Paso '5/6  Archivos de la aplicacion'
-$appFiles = @('indiedl.py', 'indiedl_core.py', 'indiedl_ui.py', 'analizar_media.py', 'launcher.pyw')
+# yt_cookies.py y refresh_yt_cookies.py son NECESARIOS: indiedl_core.py los
+# importa (cookies propias de YouTube, prioridad 1) y sin ellos la app cae a
+# cookiesfrombrowser en vivo y YouTube pide "verificar que no sos un bot".
+$appFiles = @('indiedl.py', 'indiedl_core.py', 'indiedl_ui.py', 'analizar_media.py',
+              'launcher.pyw', 'yt_cookies.py', 'refresh_yt_cookies.py')
 foreach ($name in $appFiles) {
     $src = Join-Path (Join-Path $RepoDir 'app') $name
     if (-not (Test-Path $src)) { throw "Falta el archivo de la aplicacion: $src" }
@@ -334,8 +338,19 @@ Paso '6b/6  Refresco automatico de cookies de YouTube'
 $taskXml = Join-Path $RepoDir 'refresh_yt_cookies.task.xml'
 if ((Test-Path $taskXml) -and (Test-Path (Join-Path $AppDir 'refresh_yt_cookies.py'))) {
     try {
-        schtasks /Create /TN 'IndieDL Refrescar Cookies YouTube' /XML $taskXml /F | Out-Null
-        if ($LASTEXITCODE -eq 0) {
+        # La plantilla trae marcadores en vez de la ruta de quien la generó.
+        # Interpolamos las rutas REALES de esta PC para que la tarea funcione
+        # en cualquier usuario (antes estaba hardcodeada para un usuario ajeno).
+        $xmlText = [IO.File]::ReadAllText($taskXml, [Text.Encoding]::Unicode)
+        $safePyw = [Security.SecurityElement]::Escape($VenvPyW)
+        $safeDir = [Security.SecurityElement]::Escape($AppDir)
+        $xmlText = $xmlText.Replace('__INDIEDL_PYW__', $safePyw).Replace('__INDIEDL_APPDIR__', $safeDir)
+        $tmpXml = Join-Path $env:TEMP 'indiedl_refresh_task.xml'
+        [IO.File]::WriteAllText($tmpXml, $xmlText, [Text.Encoding]::Unicode)
+        schtasks /Create /TN 'IndieDL Refrescar Cookies YouTube' /XML $tmpXml /F | Out-Null
+        $taskOk = ($LASTEXITCODE -eq 0)
+        Remove-Item $tmpXml -Force -ErrorAction SilentlyContinue
+        if ($taskOk) {
             Bien 'Tarea programada "IndieDL Refrescar Cookies YouTube" registrada (04:00 y al iniciar sesion)'
         } else {
             Aviso 'No se pudo registrar la tarea programada; ejecuta instalar_tarea.bat como administrador.'
@@ -344,7 +359,7 @@ if ((Test-Path $taskXml) -and (Test-Path (Join-Path $AppDir 'refresh_yt_cookies.
         Aviso "No se pudo registrar la tarea programada: $($_.Exception.Message)"
     }
 } else {
-    Aviso 'No encontré refresh_yt_cookies.task.xml; el refresco automatico de cookies queda sin agendar.'
+    Aviso 'No encontre refresh_yt_cookies.task.xml; el refresco automatico de cookies queda sin agendar.'
 }
 
 Write-Host ''

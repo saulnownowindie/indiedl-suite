@@ -27,7 +27,7 @@
         instagram: { modes: ['video', 'audio', 'image'],  clip: false },
         tiktok:    { modes: ['video', 'audio'],           clip: false },
         x:         { modes: ['video', 'audio', 'image'],  clip: false },
-        pinterest: { modes: ['image', 'video'],           clip: false },
+        pinterest: { modes: ['video', 'image'],           clip: false },
         other:     { modes: ['video', 'audio', 'image'],  clip: false }
     };
 
@@ -177,9 +177,10 @@
         #indiedl-bar {
             display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; flex-wrap: wrap;
             font-family: 'Roboto', 'Segoe UI', Arial, sans-serif; vertical-align: middle;
-            visibility: hidden; z-index: 10;
+            visibility: hidden; opacity: 0; pointer-events: none; z-index: 10;
+            transition: opacity .16s ease-out;
         }
-        #indiedl-bar.ready { visibility: visible; }
+        #indiedl-bar.ready { visibility: visible; opacity: 1; pointer-events: auto; }
 
         #indiedl-bar.floating {
             position: fixed; bottom: 80px; right: 24px; z-index: 2147483646; margin: 0;
@@ -1019,6 +1020,9 @@
             }
             return true;
         }
+        // Pinterest: sólo en la página del pin (es donde hay un GIF/video
+        // concreto para descargar). En el feed no mostramos nada.
+        if (h.includes('pinterest.')) return p.startsWith('/pin/');
         return true;
     }
 
@@ -1041,6 +1045,17 @@
             img.naturalWidth > 150 && visible(img)
         );
         return hasImage && !hasVideo;
+    }
+
+    function isPinterestVideoPin() {
+        if (platform !== 'pinterest' || !location.pathname.startsWith('/pin/')) return false;
+        // Los "GIF" de Pinterest son pins de vídeo (MP4/HLS), no archivos .gif.
+        // Si hay un <video> con fuente en el pin, yt-dlp lo baja como .mp4.
+        return Array.from(document.querySelectorAll('video')).some((v) => {
+            const r = v.getBoundingClientRect();
+            const hasSrc = v.currentSrc || v.src || v.querySelector('source');
+            return hasSrc && r.width > 120 && r.height > 120;
+        });
     }
 
     let positionFrame = 0;
@@ -1419,13 +1434,40 @@
         });
     }
 
+    /* ─── REVELADO CONTROLADO ───
+       La barra arranca oculta. Sólo se muestra cuando el mount ya decidió
+       dónde va a quedar (anclada a un host nativo, o posicionada como
+       flotante). Los mounts transitorios cancelan cualquier revelado
+       pendiente: así no se ve "un segundo" en una posición provisional. */
+    let revealTimer = 0;
+    function cancelReveal() {
+        if (revealTimer) { clearTimeout(revealTimer); revealTimer = 0; }
+    }
+    function revealSoon(delay) {
+        cancelReveal();
+        revealTimer = setTimeout(() => {
+            revealTimer = 0;
+            if (!bar.isConnected || bar.classList.contains('hidden')) return;
+            bar.classList.add('ready');
+        }, delay || 220);
+    }
+    function revealNow() {
+        cancelReveal();
+        bar.classList.add('ready');
+    }
+
     let mountFrame = 0;
-    function scheduleMount() {
-        if (mountFrame) return;
-        mountFrame = requestAnimationFrame(() => {
-            mountFrame = 0;
-            mount();
-        });
+    let mountTimer = 0;
+    function scheduleMount(delay) {
+        if (mountTimer) clearTimeout(mountTimer);
+        mountTimer = setTimeout(() => {
+            mountTimer = 0;
+            if (mountFrame) return;
+            mountFrame = requestAnimationFrame(() => {
+                mountFrame = 0;
+                mount();
+            });
+        }, typeof delay === 'number' ? delay : 50);
     }
 
     let ytHostCache = null;
@@ -1490,11 +1532,11 @@
     function remountSoon() {
         ytWaitSince = 0;
         remountTimers.forEach(clearTimeout);
-        remountTimers = [0, 150, 400, 900, 1800, 3000].map((ms) => setTimeout(() => {
+        remountTimers = [0, 200, 600].map((ms) => setTimeout(() => {
             if (document.hidden) return;
             if (bar.isConnected && bar.classList.contains('ready') && curUrl === window.location.href) return;
             curUrl = null;
-            mount();
+            scheduleMount();
         }, ms));
     }
 
@@ -1510,13 +1552,14 @@
     function ytGiveUp() {
         if (barLikelyVisible()) { ytWaitSince = 0; return false; }
         if (!ytWaitSince) ytWaitSince = Date.now();
-        return Date.now() - ytWaitSince > 300;
+        return Date.now() - ytWaitSince > 2500;
     }
 
     function floatBar(currentUrl) {
         if (bar.parentElement !== document.body) document.body.appendChild(bar);
         bar.classList.remove('hidden', 'ig-reel', 'ig-inline', 'ig-icons', 'ig-post', 'compact', 'tt-floating', 'yt-shorts-floating', 'ig-floating', 'pin-floating');
-        bar.classList.add('floating', 'ready');
+        bar.classList.add('floating');
+        revealSoon(280);
         resetBarTransform();
         curUrl = currentUrl;
         refresh();
@@ -1530,6 +1573,7 @@
     }
 
     function mount() {
+        cancelReveal();
         if (document.hidden || !document.body) return;
 
         const currentUrl = window.location.href;
@@ -1554,6 +1598,15 @@
             refresh();
         }
 
+        if (platform === 'pinterest' && location.pathname.startsWith('/pin/') &&
+            autoImageModeUrl !== currentUrl && isPinterestVideoPin()) {
+            // Un pin con vídeo/GIF debe descargarse en modo VIDEO. Si queda en
+            // image, gallery-dl entrega una imagen estática o falla.
+            currentMode = 'video';
+            autoImageModeUrl = currentUrl;
+            refresh();
+        }
+
         const needsVisibleHost = platform === 'youtube' && location.pathname === '/watch';
         if (curUrl === currentUrl && bar.classList.contains('ready') && bar.isConnected) {
             if (!needsVisibleHost) return;
@@ -1573,7 +1626,8 @@
             if (bar.parentElement !== document.body) document.body.appendChild(bar);
             bar.classList.remove('hidden');
             bar.classList.remove('floating', 'ig-reel', 'ig-inline', 'ig-icons', 'ig-post', 'pin-floating', 'tt-floating', 'ig-floating');
-            bar.classList.add('yt-shorts-floating', 'compact', 'ready');
+            bar.classList.add('yt-shorts-floating', 'compact');
+            revealNow();
             curUrl = currentUrl;
             refresh();
             scheduleShortBarPosition();
@@ -1596,7 +1650,8 @@
                 if (bar.parentElement !== document.body) document.body.appendChild(bar);
                 bar.classList.remove('hidden');
                 bar.classList.remove('floating', 'tt-floating', 'yt-shorts-floating', 'pin-floating', 'ig-reel', 'ig-inline');
-                bar.classList.add('ig-floating', 'ig-icons', 'compact', 'ready');
+                bar.classList.add('ig-floating', 'ig-icons', 'compact');
+                revealNow();
                 if (igIsReel || location.pathname.includes('/p/')) bar.classList.remove('ig-post');
                 else bar.classList.add('ig-post');
                 curUrl = currentUrl;
@@ -1614,7 +1669,7 @@
             }
             bar.classList.remove('floating');
             resetBarTransform();
-            bar.classList.add('ready');
+            revealNow();
             if (isIG) {
                 bar.classList.add('ig-icons');
                 if (igIsReel) { bar.classList.add('ig-reel'); bar.classList.remove('ig-inline'); }
@@ -1643,7 +1698,7 @@
                     bar.classList.add('floating');
                     resetBarTransform();
                 }
-                bar.classList.add('ready');
+                revealSoon(240);
                 curUrl = currentUrl;
                 refresh();
                 if (platform === 'tiktok' || bar.classList.contains('pin-floating')) scheduleShortBarPosition();
@@ -1653,7 +1708,7 @@
     }
 
     let initialRetryActive = false;
-    function startInitialRetry(maxAttempts = 20) {
+    function startInitialRetry(maxAttempts = 6) {
         if (initialRetryActive) return;
         initialRetryActive = true;
         let attempts = 0;
@@ -1665,7 +1720,7 @@
             }
             if (++attempts >= maxAttempts) { initialRetryActive = false; return; }
             curUrl = null;
-            mount();
+            scheduleMount();
             if (typeof requestIdleCallback === 'function') {
                 requestIdleCallback(tick, { timeout: 250 });
             } else {
@@ -1689,8 +1744,8 @@
     setInterval(() => {
         if (document.hidden) return;
         if (bar.isConnected && bar.classList.contains('ready') && curUrl === window.location.href) return;
-        mount();
-    }, 1500);
+        scheduleMount();
+    }, 3000);
 
     window.addEventListener('resize', scheduleShortBarPosition, { passive: true });
     window.addEventListener('scroll', scheduleShortBarPosition, { passive: true, capture: true });
@@ -1703,7 +1758,7 @@
         }
     }, { passive: true, capture: true });
 
-    window.addEventListener('yt-navigate-start', () => { bar.classList.remove('ready'); curUrl = null; freezeShorts(600); });
+    window.addEventListener('yt-navigate-start', () => { bar.classList.remove('ready'); cancelReveal(); curUrl = null; freezeShorts(600); });
     window.addEventListener('yt-navigate-finish', () => { curUrl = null; mount(); remountSoon(); freezeShorts(450); });
     window.addEventListener('yt-page-data-updated', () => { curUrl = null; mount(); remountSoon(); });
     window.addEventListener('pageshow', () => { curUrl = null; remountSoon(); scheduleShortBarPosition(); });
@@ -1779,5 +1834,6 @@
     };
     console.info('[IndieDL] Debug disponible: ejecutá __indiedlDebug() en la consola.');
 
-    bootMounted();
+    // bootMounted() ya se llama desde queueReady (más arriba). Llamarlo acá
+    // también provocaba dos mounts iniciales y el parpadeo de la barra.
 })();

@@ -3,6 +3,9 @@
 # su propio venv. Instalar torch aquí sería ~3 GB que la app no usa.
 customtkinter
 yt-dlp
+# Modo IMAGEN (gallery-dl): la extensión lo usa para pins de Pinterest y
+# postings de X/Instagram. Sin esto el botón de imágenes queda deshabilitado.
+gallery-dl>=1.32
 # Proveedor de PO token: evita el bloqueo "Sign in to confirm you're not a bot"
 # de YouTube. Requiere Node.js >= 22 en PATH (ver instalar.sh / INSTALAR.bat).
 bgutil-ytdlp-pot-provider
