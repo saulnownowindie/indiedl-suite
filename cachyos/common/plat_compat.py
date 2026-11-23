@@ -1,7 +1,43 @@
 """Capa de compatibilidad Windows/Linux. Importar como `import plat_compat as pc`."""
+
 from __future__ import annotations
-import os, shutil, subprocess, sys
+import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
+
+# Un diálogo nativo puede quedar abierto mientras el usuario va a otra app
+# (p. ej. OnlyOffice a crear el guion). Por eso hay un límite generoso.
+TIMEOUT_DIALOGO = 660
+
+
+def _ejecutar_dialogo(cmd):
+    """Ejecuta kdialog/zenity sin colgar el hilo de Tk.
+
+    ``capture_output=True`` crea pipes: los processes nietos que lanza el
+    diálogo (kioworker de miniaturas) heredan los descriptores y pueden vivir
+    más que el diálogo, así que ``communicate()`` espera EOF para siempre y la
+    ventana de Tk queda congelada (ni el botón X ni el menú responden).
+
+    Escribir la salida en un archivo temporal evita la herencia de pipes: el
+    proceso padre sólo espera a que termine el hijo directo. ``stderr`` va a
+    DEVNULL y hay un timeout para que un diálogo perdido no bloquee la UI.
+
+    Devuelve (codigo, salida); codigo None = fallo/timeout (se usa el fallback
+    de Tkinter).
+    """
+    try:
+        with tempfile.TemporaryFile(
+            mode="w+", encoding="utf-8", errors="replace"
+        ) as salida:
+            res = subprocess.run(
+                cmd, stdout=salida, stderr=subprocess.DEVNULL, timeout=TIMEOUT_DIALOGO
+            )
+            salida.seek(0)
+            return res.returncode, salida.read().strip()
+    except subprocess.TimeoutExpired:
+        return None, ""
+    except Exception:
+        return None, ""
+
 
 IS_WIN = os.name == "nt"
 NO_WINDOW = 0x08000000 if IS_WIN else 0
@@ -33,8 +69,9 @@ def download_dir() -> Path:
     if IS_WIN:
         return Path("E:/") if Path("E:/").is_dir() else Path.home() / "Videos"
     try:
-        out = subprocess.run(["xdg-user-dir", "VIDEOS"], capture_output=True,
-                             text=True, timeout=5).stdout.strip()
+        out = subprocess.run(
+            ["xdg-user-dir", "VIDEOS"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
         if out and Path(out).is_dir():
             return Path(out)
     except Exception:
@@ -56,8 +93,9 @@ def open_path(path: str) -> None:
         elif sys.platform == "darwin":
             subprocess.Popen(["open", path])
         else:
-            subprocess.Popen(["xdg-open", path],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(
+                ["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
     except Exception:
         pass
 
@@ -66,21 +104,31 @@ def open_path(path: str) -> None:
 def list_processes() -> list[str]:
     if IS_WIN:
         try:
-            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
-                                 capture_output=True, text=True, timeout=20,
-                                 creationflags=NO_WINDOW).stdout
-            return [ln.split('"')[1] for ln in out.splitlines()
-                    if ln.strip().startswith('"')]
+            out = subprocess.run(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                creationflags=NO_WINDOW,
+            ).stdout
+            return [
+                ln.split('"')[1]
+                for ln in out.splitlines()
+                if ln.strip().startswith('"')
+            ]
         except Exception:
             return []
     try:
         import psutil
-        return [p.info["name"] for p in psutil.process_iter(["name"])
-                if p.info.get("name")]
+
+        return [
+            p.info["name"] for p in psutil.process_iter(["name"]) if p.info.get("name")
+        ]
     except Exception:
         try:
-            out = subprocess.run(["ps", "-eo", "comm="],
-                                 capture_output=True, text=True).stdout
+            out = subprocess.run(
+                ["ps", "-eo", "comm="], capture_output=True, text=True
+            ).stdout
             return [ln.strip() for ln in out.splitlines() if ln.strip()]
         except Exception:
             return []
@@ -89,9 +137,12 @@ def list_processes() -> list[str]:
 def kill_process(name: str) -> None:
     try:
         if IS_WIN:
-            subprocess.run(["taskkill", "/F", "/T", "/IM", name],
-                           capture_output=True, timeout=20,
-                           creationflags=NO_WINDOW)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/IM", name],
+                capture_output=True,
+                timeout=20,
+                creationflags=NO_WINDOW,
+            )
         else:
             subprocess.run(["pkill", "-f", name], capture_output=True, timeout=10)
     except Exception:
@@ -104,6 +155,7 @@ def set_dpi_aware() -> None:
         return
     try:
         import ctypes
+
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
@@ -114,11 +166,16 @@ def apply_dark_titlebar(root) -> None:
         return
     try:
         import ctypes
+
         hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
         v = ctypes.c_int(1)
         for attr in (20, 19):
-            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                    hwnd, attr, ctypes.byref(v), ctypes.sizeof(v)) == 0:
+            if (
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(v), ctypes.sizeof(v)
+                )
+                == 0
+            ):
                 break
     except Exception:
         pass
@@ -131,22 +188,29 @@ def low_integrity() -> bool:
     try:
         import ctypes
         from ctypes import wintypes
+
         adv = ctypes.WinDLL("advapi32", use_last_error=True)
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.GetCurrentProcess.restype = wintypes.HANDLE
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
-                                         ctypes.POINTER(wintypes.HANDLE)]
-        adv.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                            ctypes.c_void_p, wintypes.DWORD,
-                                            ctypes.POINTER(wintypes.DWORD)]
+        adv.OpenProcessToken.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.HANDLE),
+        ]
+        adv.GetTokenInformation.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
         adv.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
         adv.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
         adv.GetSidSubAuthority.argtypes = [ctypes.c_void_p, wintypes.DWORD]
         adv.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
         tok = wintypes.HANDLE()
-        if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008,
-                                    ctypes.byref(tok)):
+        if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(tok)):
             return False
         try:
             need = wintypes.DWORD(0)
@@ -170,14 +234,16 @@ def register_protocol(script_path: Path, venv_python: str | None = None) -> bool
     if IS_WIN:
         try:
             import winreg
+
             pyw = venv_python or sys.executable
             cmd = f'"{pyw}" "{script_path}" "%1"'
             base = r"Software\Classes\ytdl"
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base) as k:
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:ytdl Protocol")
                 winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
-                                  base + r"\shell\open\command") as k:
+            with winreg.CreateKey(
+                winreg.HKEY_CURRENT_USER, base + r"\shell\open\command"
+            ) as k:
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
             return True
         except Exception:
@@ -185,10 +251,14 @@ def register_protocol(script_path: Path, venv_python: str | None = None) -> bool
     # Linux: escribir .desktop y llamar xdg-mime
     try:
         py = venv_python or sys.executable
-        apps = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
+        apps = (
+            Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+            / "applications"
+        )
         apps.mkdir(parents=True, exist_ok=True)
         desktop = apps / "indiedl.desktop"
-        desktop.write_text(f"""[Desktop Entry]
+        desktop.write_text(
+            f"""[Desktop Entry]
 Type=Application
 Name=Indie Now DL
 Comment=Descargador de videos, audios e imágenes
@@ -197,15 +267,21 @@ Icon=video-x-generic
 Terminal=false
 Categories=AudioVideo;
 MimeType=x-scheme-handler/ytdl;
-""", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
         try:
-            subprocess.run(["update-desktop-database", str(apps)],
-                           capture_output=True, timeout=10)
+            subprocess.run(
+                ["update-desktop-database", str(apps)], capture_output=True, timeout=10
+            )
         except Exception:
             pass
         try:
-            subprocess.run(["xdg-mime", "default", "indiedl.desktop",
-                            "x-scheme-handler/ytdl"], capture_output=True, timeout=10)
+            subprocess.run(
+                ["xdg-mime", "default", "indiedl.desktop", "x-scheme-handler/ytdl"],
+                capture_output=True,
+                timeout=10,
+            )
         except Exception:
             pass
         return True
@@ -218,14 +294,25 @@ def resolve_scripting_paths() -> tuple[str, str]:
     if IS_WIN:
         prog = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
         api = os.environ.get("RESOLVE_SCRIPT_API") or os.path.join(
-            prog, "Blackmagic Design", "DaVinci Resolve", "Support",
-            "Developer", "Scripting")
+            prog,
+            "Blackmagic Design",
+            "DaVinci Resolve",
+            "Support",
+            "Developer",
+            "Scripting",
+        )
         lib = os.environ.get("RESOLVE_SCRIPT_LIB") or os.path.join(
             os.environ.get("PROGRAMFILES", r"C:\Program Files"),
-            "Blackmagic Design", "DaVinci Resolve", "fusionscript.dll")
+            "Blackmagic Design",
+            "DaVinci Resolve",
+            "fusionscript.dll",
+        )
         return api, lib
     api = os.environ.get("RESOLVE_SCRIPT_API") or "/opt/resolve/Developer/Scripting"
-    lib = os.environ.get("RESOLVE_SCRIPT_LIB") or "/opt/resolve/libs/Fusion/fusionscript.so"
+    lib = (
+        os.environ.get("RESOLVE_SCRIPT_LIB")
+        or "/opt/resolve/libs/Fusion/fusionscript.so"
+    )
     return api, lib
 
 
@@ -244,6 +331,7 @@ def find_ffmpeg() -> str | None:
             pass
     try:
         import imageio_ffmpeg
+
         return imageio_ffmpeg.get_ffmpeg_exe()
     except Exception:
         return None
@@ -291,8 +379,12 @@ def font_file(*names: str) -> str | None:
                 break
     if result is None:
         try:
-            out = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"],
-                                 capture_output=True, text=True, timeout=5).stdout.strip()
+            out = subprocess.run(
+                ["fc-match", "-f", "%{file}", "sans:bold"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).stdout.strip()
             if out and Path(out).is_file():
                 result = out
         except Exception:
@@ -319,8 +411,7 @@ def browser_profiles() -> list[dict]:
             stamp = ck.stat().st_mtime
         except OSError:
             return
-        cands.append({"browser": browser, "profile": str(profile),
-                      "stamp": stamp})
+        cands.append({"browser": browser, "profile": str(profile), "stamp": stamp})
 
     if IS_WIN:
         appdata = Path(os.environ.get("APPDATA", home / "AppData/Roaming"))
@@ -366,8 +457,9 @@ def browser_profiles() -> list[dict]:
             if p.is_dir():
                 _add(browser, p)
 
-    cands.sort(key=lambda c: (c["browser"] in ("zen", "firefox"), c["stamp"]),
-               reverse=True)
+    cands.sort(
+        key=lambda c: (c["browser"] in ("zen", "firefox"), c["stamp"]), reverse=True
+    )
     return cands
 
 
@@ -413,8 +505,9 @@ def patch_tkinter_dialogs() -> None:
                 out.append(f"{name} | {' '.join(pats)}")
         return out
 
-    def _run(mode, initialdir=None, initialfile=None, filetypes=None,
-             parent=None, title=None):
+    def _run(
+        mode, initialdir=None, initialfile=None, filetypes=None, parent=None, title=None
+    ):
         start = os.path.abspath(os.path.expanduser(initialdir or str(Path.home())))
         title = title or "IndieDL"
 
@@ -438,42 +531,45 @@ def patch_tkinter_dialogs() -> None:
             if os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland":
                 try:
                     import tkinter as tk
+
                     win = parent if parent is not None else tk._default_root
                     if win is not None:
                         win.update_idletasks()
                         cmd.extend(["--attach", str(win.winfo_id())])
                 except Exception:
                     pass
-            try:
-                res = subprocess.run(cmd, capture_output=True, text=True)
-                if res.returncode == 0:
-                    return res.stdout.strip()
-                if res.returncode == 1:
-                    return ""  # el usuario canceló
-            except Exception:
-                pass
+            codigo, salida = _ejecutar_dialogo(cmd)
+            if codigo == 0:
+                return salida
+            if codigo == 1:
+                return ""  # el usuario canceló
 
         if zenity:
             cmd = [zenity, "--file-selection", "--title", title]
             if mode == "save":
                 cmd.append("--save")
-                cmd.extend(["--filename",
-                            os.path.join(start, initialfile) if initialfile else start])
+                cmd.extend(
+                    [
+                        "--filename",
+                        os.path.join(start, initialfile) if initialfile else start,
+                    ]
+                )
             elif mode == "dir":
                 cmd.extend(["--directory", "--filename", start])
             else:
-                cmd.extend(["--filename",
-                            os.path.join(start, initialfile) if initialfile else start])
+                cmd.extend(
+                    [
+                        "--filename",
+                        os.path.join(start, initialfile) if initialfile else start,
+                    ]
+                )
             for f in _zfilter(filetypes):
                 cmd.extend(["--file-filter", f])
-            try:
-                res = subprocess.run(cmd, capture_output=True, text=True)
-                if res.returncode == 0:
-                    return res.stdout.strip()
-                if res.returncode == 1:
-                    return ""  # el usuario canceló
-            except Exception:
-                pass
+            codigo, salida = _ejecutar_dialogo(cmd)
+            if codigo == 0:
+                return salida
+            if codigo == 1:
+                return ""  # el usuario canceló
 
         return None
 
@@ -484,24 +580,40 @@ def patch_tkinter_dialogs() -> None:
     def new_open(*args, **kwargs):
         if args:  # llamadas posicionales: que las maneje Tk
             return old_open(*args, **kwargs)
-        res = _run("open", kwargs.get("initialdir"), kwargs.get("initialfile"),
-                   kwargs.get("filetypes"), kwargs.get("parent"),
-                   kwargs.get("title"))
+        res = _run(
+            "open",
+            kwargs.get("initialdir"),
+            kwargs.get("initialfile"),
+            kwargs.get("filetypes"),
+            kwargs.get("parent"),
+            kwargs.get("title"),
+        )
         return res if res is not None else old_open(**kwargs)
 
     def new_save(*args, **kwargs):
         if args:
             return old_save(*args, **kwargs)
-        res = _run("save", kwargs.get("initialdir"), kwargs.get("initialfile"),
-                   kwargs.get("filetypes"), kwargs.get("parent"),
-                   kwargs.get("title"))
+        res = _run(
+            "save",
+            kwargs.get("initialdir"),
+            kwargs.get("initialfile"),
+            kwargs.get("filetypes"),
+            kwargs.get("parent"),
+            kwargs.get("title"),
+        )
         return res if res is not None else old_save(**kwargs)
 
     def new_dir(*args, **kwargs):
         if args:
             return old_dir(*args, **kwargs)
-        res = _run("dir", kwargs.get("initialdir"), None, None,
-                   kwargs.get("parent"), kwargs.get("title"))
+        res = _run(
+            "dir",
+            kwargs.get("initialdir"),
+            None,
+            None,
+            kwargs.get("parent"),
+            kwargs.get("title"),
+        )
         return res if res is not None else old_dir(**kwargs)
 
     fd.askopenfilename = new_open

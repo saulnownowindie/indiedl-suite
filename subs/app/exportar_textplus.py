@@ -50,8 +50,9 @@ _RE_ETIQUETA = re.compile(r"<[^>]*>")
 
 def tc(t):
     ms = int(round(max(0.0, float(t)) * 1000))
-    return (f"{ms // 3600000:02}:{ms // 60000 % 60:02}:"
-            f"{ms // 1000 % 60:02},{ms % 1000:03}")
+    return (
+        f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+    )
 
 
 def limpiar_texto(styled):
@@ -89,16 +90,49 @@ def _textplus_de_item(item):
     return None
 
 
+def _leer_input(tool, nombre):
+    """Lee un input del tool Text+.
+
+    En Resolve para Linux, getattr(tool, 'StyledText') devuelve un
+    PyRemoteObject, NO un str: el texto real está en
+    tool.GetInput('StyledText'). Sin esto, el exportador descarta todos los
+    clips por 'sin texto' y escribe un SRT vacío.
+    """
+    try:
+        getter = getattr(tool, "GetInput", None)
+        valor = getter(nombre) if callable(getter) else None
+    except Exception:
+        valor = None
+    if isinstance(valor, str) and valor.strip():
+        return valor
+    if isinstance(valor, (list, tuple, dict)):
+        partes = valor.values() if isinstance(valor, dict) else valor
+        unido = " ".join(str(p) for p in partes if p is not None)
+        if unido.strip():
+            return unido
+    # Otras versiones exponen la tabla de estilos como objeto indexable.
+    if valor is not None and not isinstance(valor, str):
+        for i in (1, 2, 3):
+            try:
+                parte = valor[i]
+            except Exception:
+                break
+            if isinstance(parte, str) and parte.strip():
+                return parte
+    try:
+        valor = getattr(tool, nombre, None)
+    except Exception:
+        return ""
+    return valor if isinstance(valor, str) else ""
+
+
 def _texto_de_item(item):
     tool = _textplus_de_item(item)
     if tool is None:
         return "", None
-    for attr in ("StyledText", "Text", "Input"):
-        try:
-            valor = getattr(tool, attr, None)
-        except Exception:
-            continue
-        if isinstance(valor, str) and valor.strip():
+    for nombre in ("StyledText", "Text", "Input"):
+        valor = _leer_input(tool, nombre)
+        if valor and valor.strip():
             return limpiar_texto(valor), tool
     return "", tool
 
@@ -110,8 +144,14 @@ def _pistas(timeline, tipo):
         return 0
 
 
-def leer_cues(timeline, fps, tl_start=0, incluir_subtitulos=True,
-              solo_pistas=None, incluir_vacios=False):
+def leer_cues(
+    timeline,
+    fps,
+    tl_start=0,
+    incluir_subtitulos=True,
+    solo_pistas=None,
+    incluir_vacios=False,
+):
     """Devuelve (cues, meta).
 
     cues = [{'n','track','tipo','frame_in','frame_out','start','end',
@@ -147,10 +187,17 @@ def leer_cues(timeline, fps, tl_start=0, incluir_subtitulos=True,
                 nombre = str(item.GetName() or "")
             except Exception:
                 nombre = ""
-            crudos.append({"track": pista, "tipo": "Text+",
-                           "frame_in": fi, "frame_out": max(fo, fi + 1),
-                           "texto": texto, "nombre": nombre,
-                           "editable": tool is not None})
+            crudos.append(
+                {
+                    "track": pista,
+                    "tipo": "Text+",
+                    "frame_in": fi,
+                    "frame_out": max(fo, fi + 1),
+                    "texto": texto,
+                    "nombre": nombre,
+                    "editable": tool is not None,
+                }
+            )
 
     # Las pistas de subtítulos nativas de Resolve no tienen nodo Text+; se
     # incluyen como cortesía si la API las expone (Resolve 18+).
@@ -172,10 +219,17 @@ def leer_cues(timeline, fps, tl_start=0, incluir_subtitulos=True,
                 fo = int(_numero(item.GetEnd(), fi))
             except Exception:
                 continue
-            crudos.append({"track": pista, "tipo": "Subtitle",
-                           "frame_in": fi, "frame_out": max(fo, fi + 1),
-                           "texto": texto, "nombre": texto,
-                           "editable": False})
+            crudos.append(
+                {
+                    "track": pista,
+                    "tipo": "Subtitle",
+                    "frame_in": fi,
+                    "frame_out": max(fo, fi + 1),
+                    "texto": texto,
+                    "nombre": texto,
+                    "editable": False,
+                }
+            )
 
     crudos.sort(key=lambda c: (c["frame_in"], c["track"]))
     cues = []
@@ -184,23 +238,39 @@ def leer_cues(timeline, fps, tl_start=0, incluir_subtitulos=True,
         end = (c["frame_out"] - tl_start) / fps
         if end <= start:
             end = start + 1.0 / fps
-        cues.append({"n": n, "track": c["track"], "tipo": c["tipo"],
-                     "frame_in": c["frame_in"], "frame_out": c["frame_out"],
-                     "start": round(start, 4), "end": round(end, 4),
-                     "duracion": round(end - start, 4),
-                     "start_tc": tc(start), "end_tc": tc(end),
-                     "texto": c["texto"], "nombre": c["nombre"],
-                     "editable": c["editable"]})
+        cues.append(
+            {
+                "n": n,
+                "track": c["track"],
+                "tipo": c["tipo"],
+                "frame_in": c["frame_in"],
+                "frame_out": c["frame_out"],
+                "start": round(start, 4),
+                "end": round(end, 4),
+                "duracion": round(end - start, 4),
+                "start_tc": tc(start),
+                "end_tc": tc(end),
+                "texto": c["texto"],
+                "nombre": c["nombre"],
+                "editable": c["editable"],
+            }
+        )
 
     try:
         fin_frame = int(_numero(timeline.GetEndFrame(), tl_start))
     except Exception:
         fin_frame = max([c["frame_out"] for c in crudos] or [tl_start])
     duracion = max(0.0, (fin_frame - tl_start) / fps)
-    meta = {"fps": fps, "tl_start_frame": tl_start, "end_frame": fin_frame,
-            "duracion_s": round(duracion, 3), "pistas_video": total_video,
-            "pistas_subtitulo": total_sub, "clips_descartados": descartados,
-            "cues": len(cues)}
+    meta = {
+        "fps": fps,
+        "tl_start_frame": tl_start,
+        "end_frame": fin_frame,
+        "duracion_s": round(duracion, 3),
+        "pistas_video": total_video,
+        "pistas_subtitulo": total_sub,
+        "clips_descartados": descartados,
+        "cues": len(cues),
+    }
     return cues, meta
 
 
@@ -244,7 +314,11 @@ def informe_timeline(cues, meta, nombre_timeline="", proyecto=""):
         f"frame fin {meta['end_frame']}",
         f"Duración : {tc(dur)}  ({dur:.3f} s)",
         f"Pistas   : {meta['pistas_video']} de video"
-        + (f" · {meta['pistas_subtitulo']} de subtítulos" if meta["pistas_subtitulo"] else ""),
+        + (
+            f" · {meta['pistas_subtitulo']} de subtítulos"
+            if meta["pistas_subtitulo"]
+            else ""
+        ),
         f"Text+    : {meta['cues']} cues exportadas · "
         f"{meta['clips_descartados']} clips sin texto descartados",
         "",
@@ -274,39 +348,65 @@ def informe_timeline(cues, meta, nombre_timeline="", proyecto=""):
         txt = c["texto"]
         if len(txt) > 52:
             txt = txt[:49] + "…"
-        L.append(f"{c['n']:>4} {c['track']:>3} {c['start_tc']:>12} "
-                 f"{c['end_tc']:>12} {c['duracion']:>7.3f} {gap:>7.3f}  {txt}")
+        L.append(
+            f"{c['n']:>4} {c['track']:>3} {c['start_tc']:>12} "
+            f"{c['end_tc']:>12} {c['duracion']:>7.3f} {gap:>7.3f}  {txt}"
+        )
 
-    L += ["", "DIAGNÓSTICO", "-" * 78,
-          f"Solapes entre cues de una misma pista: {solapes}",
-          f"Huecos mayores a 0,5 s: {len(huecos)}"]
+    L += [
+        "",
+        "DIAGNÓSTICO",
+        "-" * 78,
+        f"Solapes entre cues de una misma pista: {solapes}",
+        f"Huecos mayores a 0,5 s: {len(huecos)}",
+    ]
     for pista, n, g in huecos[:12]:
         L.append(f"  · pista V{pista}, antes de la cue {n}: {g:.3f} s")
     if len(huecos) > 12:
         L.append(f"  · … y {len(huecos) - 12} más")
     fuera = [c for c in cues if c["start"] < 0 or c["end"] > dur + 0.5]
     if fuera:
-        L.append(f"Cues fuera de la duración de la timeline: {len(fuera)} "
-                 "(revisar retime o frame de inicio).")
+        L.append(
+            f"Cues fuera de la duración de la timeline: {len(fuera)} "
+            "(revisar retime o frame de inicio)."
+        )
     if not cues:
-        L.append("No se encontraron nodos Text+ con texto en ninguna pista de video. "
-                 "Si los subtítulos están como pista de subtítulos nativa de Resolve, "
-                 "usá Archivo > Exportar subtítulos desde el propio Resolve.")
-    L += ["", "El SRT asociado se escribió SIN etiquetas <b> para poder compararlo "
-          "directamente con el SRT corregido (comparar_srt.py)."]
+        L.append(
+            "No se encontraron nodos Text+ con texto en ninguna pista de video. "
+            "Si los subtítulos están como pista de subtítulos nativa de Resolve, "
+            "usá Archivo > Exportar subtítulos desde el propio Resolve."
+        )
+    L += [
+        "",
+        "El SRT asociado se escribió SIN etiquetas <b> para poder compararlo "
+        "directamente con el SRT corregido (comparar_srt.py).",
+    ]
     return "\n".join(L) + "\n"
 
 
-def exportar(timeline, fps, tl_start=0, tl_name="", proyecto="", ruta_srt="",
-             incluir_subtitulos=True, solo_pistas=None, incluir_vacios=False):
+def exportar(
+    timeline,
+    fps,
+    tl_start=0,
+    tl_name="",
+    proyecto="",
+    ruta_srt="",
+    incluir_subtitulos=True,
+    solo_pistas=None,
+    incluir_vacios=False,
+):
     """Exporta SRT + informe .timeline.txt + datos .timeline.json.
 
     Devuelve {'srt', 'txt', 'json', 'cues', 'meta'}.
     """
-    cues, meta = leer_cues(timeline, fps, tl_start,
-                           incluir_subtitulos=incluir_subtitulos,
-                           solo_pistas=solo_pistas,
-                           incluir_vacios=incluir_vacios)
+    cues, meta = leer_cues(
+        timeline,
+        fps,
+        tl_start,
+        incluir_subtitulos=incluir_subtitulos,
+        solo_pistas=solo_pistas,
+        incluir_vacios=incluir_vacios,
+    )
     if not ruta_srt:
         raise ValueError("Falta la ruta del SRT de salida.")
     base = Path(ruta_srt).with_suffix("")
@@ -316,35 +416,59 @@ def exportar(timeline, fps, tl_start=0, tl_name="", proyecto="", ruta_srt="",
     informe = informe_timeline(cues, meta, tl_name, proyecto)
     Path(ruta_txt).write_text(informe, encoding="utf-8")
     Path(ruta_json).write_text(
-        json.dumps({"timeline": tl_name, "proyecto": proyecto,
-                    "meta": meta, "cues": cues}, ensure_ascii=False, indent=2),
-        encoding="utf-8")
-    return {"srt": ruta_srt, "txt": ruta_txt, "json": ruta_json,
-            "cues": cues, "meta": meta, "informe": informe}
+        json.dumps(
+            {"timeline": tl_name, "proyecto": proyecto, "meta": meta, "cues": cues},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "srt": ruta_srt,
+        "txt": ruta_txt,
+        "json": ruta_json,
+        "cues": cues,
+        "meta": meta,
+        "informe": informe,
+    }
 
 
 def _conectar():
     """Conexión mínima a Resolve para el modo CLI (Windows y Linux)."""
     import os
+
     if os.name == "nt":
         api = os.environ.get("RESOLVE_SCRIPT_API") or os.path.join(
-            os.environ.get("PROGRAMDATA", r"C:\ProgramData"), "Blackmagic Design",
-            "DaVinci Resolve", "Support", "Developer", "Scripting")
+            os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
+            "Blackmagic Design",
+            "DaVinci Resolve",
+            "Support",
+            "Developer",
+            "Scripting",
+        )
         lib = os.environ.get("RESOLVE_SCRIPT_LIB") or os.path.join(
-            os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Blackmagic Design",
-            "DaVinci Resolve", "fusionscript.dll")
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            "Blackmagic Design",
+            "DaVinci Resolve",
+            "fusionscript.dll",
+        )
         os.environ.setdefault("RESOLVE_SCRIPT_API", api)
         os.environ.setdefault("RESOLVE_SCRIPT_LIB", lib)
     else:
         api = os.environ.get("RESOLVE_SCRIPT_API") or (
-            "/opt/resolve/Developer/Scripting")
-        lib = os.environ.get("RESOLVE_SCRIPT_LIB") or "/opt/resolve/libs/Fusion/fusionscript.so"
+            "/opt/resolve/Developer/Scripting"
+        )
+        lib = (
+            os.environ.get("RESOLVE_SCRIPT_LIB")
+            or "/opt/resolve/libs/Fusion/fusionscript.so"
+        )
         os.environ.setdefault("RESOLVE_SCRIPT_API", api)
         os.environ.setdefault("RESOLVE_SCRIPT_LIB", lib)
     mod = os.path.join(api, "Modules")
     if mod not in sys.path:
         sys.path.insert(0, mod)
     import DaVinciResolveScript as dvr
+
     resolve = dvr.scriptapp("Resolve")
     if not resolve:
         raise RuntimeError("No se pudo conectar con DaVinci Resolve.")
@@ -358,19 +482,27 @@ def _conectar():
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Exporta los Text+ de la timeline a SRT.")
     ap.add_argument("--salida", required=True, help="Ruta del .srt a generar")
-    ap.add_argument("--sin-subtitulos", action="store_true",
-                    help="No leer las pistas de subtítulos nativas de Resolve")
-    ap.add_argument("--pistas", default="",
-                    help="Solo estas pistas de video, separadas por coma")
+    ap.add_argument(
+        "--sin-subtitulos",
+        action="store_true",
+        help="No leer las pistas de subtítulos nativas de Resolve",
+    )
+    ap.add_argument(
+        "--pistas", default="", help="Solo estas pistas de video, separadas por coma"
+    )
     a = ap.parse_args(argv)
     _, project, timeline = _conectar()
     pistas = {int(x) for x in a.pistas.split(",") if x.strip()} or None
-    res = exportar(timeline,
-                   float(timeline.GetSetting("timelineFrameRate")),
-                   timeline.GetStartFrame(),
-                   timeline.GetName(), project.GetName(), a.salida,
-                   incluir_subtitulos=not a.sin_subtitulos,
-                   solo_pistas=pistas)
+    res = exportar(
+        timeline,
+        float(timeline.GetSetting("timelineFrameRate")),
+        timeline.GetStartFrame(),
+        timeline.GetName(),
+        project.GetName(),
+        a.salida,
+        incluir_subtitulos=not a.sin_subtitulos,
+        solo_pistas=pistas,
+    )
     print(f"{res['meta']['cues']} cues exportadas en {res['srt']}")
     print(f"Mapa de timeline: {res['txt']}")
     return 0
