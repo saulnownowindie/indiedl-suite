@@ -801,7 +801,7 @@ def _envolver_comillas(texto):
         and texto[0] in _COMILLAS_PARES
         and texto[-1] == _COMILLAS_PARES[texto[0]]
     ):
-        return "“" + texto[1:-1] + "”"
+        return texto
     return "“" + texto + "”"
 
 
@@ -871,6 +871,132 @@ def ajustar_a_voz(palabras, env, margen=0.03, cola=0.05):
         q[1], q[2] = s0, e0
         out.append(q)
     return out
+
+
+def _intervalos_clips(segs, timeline=None):
+    """Intervalos [inicio, fin] en segundos de cada clip de audio editado.
+
+    ``segmentos_audio`` entrega un unico WAV mix, asi que cuando hace falta se
+    leen los in/out de los clips directamente de la timeline de Resolve.
+    """
+    out = []
+    if segs and len(segs) > 1:
+        for wav, t0 in segs:
+            try:
+                with wave.open(wav, "rb") as w:
+                    dur = w.getnframes() / float(w.getframerate() or 16000)
+            except Exception:
+                dur = 0.0
+            if dur > 0:
+                out.append((float(t0), float(t0) + dur))
+    elif timeline is not None:
+        try:
+            n_pistas = int(timeline.GetTrackCount("audio") or 0)
+        except Exception:
+            n_pistas = 0
+        for pista in range(1, n_pistas + 1):
+            try:
+                items = timeline.GetItemListInTrack("audio", pista) or []
+            except Exception:
+                continue
+            for item in items:
+                try:
+                    a = (float(item.GetStart()) - TL_START) / FPS
+                    b = (float(item.GetEnd()) - TL_START) / FPS
+                except Exception:
+                    continue
+                if b > a:
+                    out.append((a, b))
+    return sorted(out)
+
+
+def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6):
+    """Ancla la primera palabra de cada clip al inicio del clip.
+
+    Sobre el audio concatenado Whisper desplaza la primera palabra de un clip
+    unos cientos de milisegundos ANTES del inicio real, asi que el subtitulo
+    aparece al final del clip anterior. Aca cada palabra se asigna a su clip,
+    se recorta a sus bordes y la primera del clip se pega al inicio del clip.
+    """
+    limites = _intervalos_clips(segs, timeline)
+    if not limites or not palabras:
+        return palabras
+    out = []
+    clip_actual = None
+    for p in palabras:
+        try:
+            s0, e0 = float(p[1]), float(p[2])
+        except (TypeError, ValueError, IndexError):
+            out.append(p)
+            continue
+        centro = (s0 + e0) / 2.0
+        idx = None
+        for k, (a, b) in enumerate(limites):
+            if a <= centro <= b:
+                idx = k
+                break
+        if idx is None:
+            idx = min(
+                range(len(limites)),
+                key=lambda k: max(limites[k][0] - centro, 0.0, centro - limites[k][1]),
+            )
+        a, b = limites[idx]
+        s1, e1 = max(s0, a), min(e0, b)
+        if e1 < s1:
+            s1 = e1 = min(max(centro, a), b)
+        if idx != clip_actual and s0 <= a + tolerancia:
+            s1 = a
+            _log(f"[clip] primera palabra del clip {idx + 1} anclada a {a:.3f}s")
+        clip_actual = idx
+        q = list(p)
+        q[1], q[2] = s1, e1
+        out.append(q)
+    return out
+
+
+def _quitar_toma_repetida(palabras, ventana=15.0, minimo=5):
+    """Descarta una toma repetida: mismo nucleo de >5 palabras segundos despues."""
+    if len(palabras) < minimo * 2:
+        return palabras
+    claves = [norm(str(p[0])) for p in palabras]
+    tiempos = []
+    for p in palabras:
+        try:
+            tiempos.append(float(p[1]))
+        except (TypeError, ValueError, IndexError):
+            tiempos.append(0.0)
+    descartar = set()
+    for i in range(len(palabras) - minimo + 1):
+        if i in descartar:
+            continue
+        mayor = min(20, len(palabras) - i)
+        for L in range(mayor, minimo - 1, -1):
+            if any(j in descartar for j in range(i, i + L)):
+                continue
+            nucleo = claves[i : i + L]
+            if not any(nucleo):
+                continue
+            repetido = False
+            for j in range(0, i - L + 1):
+                if any(k in descartar for k in range(j, j + L)):
+                    continue
+                if tiempos[i] - tiempos[j] > ventana:
+                    continue
+                if (
+                    difflib.SequenceMatcher(
+                        None, nucleo, claves[j : j + L], autojunk=False
+                    ).ratio()
+                    >= 0.88
+                ):
+                    repetido = True
+                    break
+            if repetido:
+                descartar.update(range(i, i + L))
+                _log(
+                    f"[toma] descartada repeticion de {L} palabras en {tiempos[i]:.2f}s"
+                )
+                break
+    return [p for k, p in enumerate(palabras) if k not in descartar]
 
 
 def construir_audio(segs):
@@ -1078,6 +1204,24 @@ def _repeticion_de_toma(run, res, B=None, j1=None):
             >= 0.6
         ):
             return True
+    # El nucleo repetido puede ir dentro de un tramo mas largo: "es un pop rock
+    # sobre dejar atrás" dentro de "...dejar atrás a alguien que no te trataba".
+    for origen in (previas, B if B else []):
+        if not origen:
+            continue
+        for L in range(min(len(claves), len(origen)), 5, -1):
+            for i in range(len(claves) - L + 1):
+                nucleo = claves[i : i + L]
+                if not any(nucleo):
+                    continue
+                for j in range(len(origen) - L + 1):
+                    if (
+                        difflib.SequenceMatcher(
+                            None, nucleo, origen[j : j + L], autojunk=False
+                        ).ratio()
+                        >= 0.9
+                    ):
+                        return True
     return False
 
 
@@ -1271,6 +1415,23 @@ def _quitar_duplicados(piezas, ventana=0.35):
 
     def clave(p):
         return p[3] if len(p) > 3 else norm(p[0])
+
+    # Resto del ASR pegado a un nombre: p. ej. "Eyed" junto a "Starry-Eyed".
+    sin_debris = []
+    for k, p in enumerate(piezas):
+        txt = norm(str(p[0]))
+        grp = p[3] if len(p) > 3 else None
+        if grp is None and txt:
+            vecinos = [
+                norm(str(q[0]))
+                for q in piezas[max(0, k - 2) : k + 3]
+                if q is not p and len(q) > 3 and q[3] is not None
+            ]
+            if any(txt in v and len(txt) < len(v) for v in vecinos):
+                _log(f"[nombre] descartado resto '{p[0]}' pegado a un nombre")
+                continue
+        sin_debris.append(p)
+    piezas = sin_debris
 
     limpio = []
     for p in piezas:
@@ -1763,6 +1924,7 @@ def transcribir(
             palabras = quitar_loops(palabras)
         except Exception as exc:
             _log(f"[loops] error: {type(exc).__name__}: {exc}")
+        palabras = _quitar_toma_repetida(palabras)
         return palabras
 
     try:
@@ -3130,6 +3292,7 @@ def generar(cfg, progreso):
                 env = None
             pal = quitar_palabras_sin_voz(pal, env)
             pal = ajustar_a_voz(pal, env)
+            pal = ajustar_a_clips(pal, segs, timeline)
             pal_trad = pal
             if guion:
                 pal_trad = corregir(pal, guion)
