@@ -43,6 +43,16 @@ mismo vocabulario que Python (`auto`, `es`, …) y `intercalado_delim` default
 `*`. `reconectar` reinicia el worker si Resolve se
 abrió después de arrancar la app.
 
+**C2 — config real (2026-11-25):** no se migra. Quince claves quedan fijas por
+diseño: `srt`, `guion`, `subs`, `txt`, `comparar`, `solo_srt`, `traducir`,
+`idioma_destino`, `estilo_trad`, `reemplazos`, `diccionario_dinamico`,
+`diccionario_srt_dirs`, `usar_forced_alignment`, `modelo_forced_alignment` y
+`terminos`. La config real no tiene campo `version`, así que copiarla a
+`opciones.json` sería descartado por el loader; además `rango=full` se degradaría
+a `todo` y los inmutables descartarían el resto. La UI lo indica en «Ajustes
+finos y opciones pendientes». `tests/test_gates.py` verifica que esas claves no
+aparecen ni en `opciones.json` ni en `GET /opciones`.
+
 ## Arranque
 
 ```sh
@@ -57,7 +67,7 @@ La app usa `app_config_dir()/opciones.json`, `app_local_data_dir()` (logs y
 
 ## Canal paralelo (fase 3)
 
-- Rollback del spike: `/tmp/opencode/rollback/spike-tauri-20261125-174033` (NO borrar sin confirmación).
+- Rollback del spike: `/tmp/opencode/rollback/spike-tauri-20261125-174033` (tmpfs; NO borrar sin confirmación) y copia persistente en `~/indiedl-suite/subs/.rollback-tauri-20261125-174033`.
 - Copia de producción creada sin `src-tauri/target/`, sin `runtime/` y sin token.
 - `bundle.resources` incluye `bridge.py` y `backend_worker.py`, así que el binario
   instalado no depende de `CARGO_MANIFEST_DIR`.

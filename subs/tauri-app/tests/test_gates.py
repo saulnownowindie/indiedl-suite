@@ -87,7 +87,32 @@ class GatesTests(unittest.TestCase):
                 datos = json.loads(guardado.read_text(encoding="utf-8"))
                 self.assertEqual(datos["version"], 1)
                 self.assertEqual(datos["opciones"]["palabras_por_cue"], 4)
-                self.assertNotIn("srt", datos["opciones"])
+
+                prohibidas = {
+                    "srt",
+                    "guion",
+                    "subs",
+                    "txt",
+                    "comparar",
+                    "solo_srt",
+                    "traducir",
+                    "idioma_destino",
+                    "estilo_trad",
+                    "reemplazos",
+                    "diccionario_dinamico",
+                    "diccionario_srt_dirs",
+                    "usar_forced_alignment",
+                    "modelo_forced_alignment",
+                    "terminos",
+                }
+                for clave in prohibidas:
+                    self.assertNotIn(clave, datos["opciones"], clave)
+
+                estado, publicas = pedir("GET", "/opciones")
+                self.assertEqual(estado, 200, publicas)
+                for clave in prohibidas:
+                    self.assertNotIn(clave, publicas["result"], clave)
+
                 self.assertTrue(dirs["RUNTIME"].is_dir())
             finally:
                 proc.terminate()
