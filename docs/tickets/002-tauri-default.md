@@ -59,7 +59,7 @@ Promover antes sería cambiar la herramienta diaria por una que no hace el traba
 | Rollback del spike | Original `/tmp/opencode/rollback/spike-tauri-20261125-174033` (3,1 GB, tmpfs) y copia persistente `~/indiedl-suite/subs/.rollback-tauri-20261125-174033` (3,1 GB, verificada el 25/11; sin tokens) |
 | Backups preventivos | `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`, sufijo `.bak-20261125-182119`. El backup de config conserva sha256 `6897d6bf30cf3ba8301eb989cbfd66c96c25dfbdcf323c46eaf93684af5646f4`, 1163 bytes, mtime `16:38:16`; la config real sigue cambiando por la app/sesión del usuario, no por Tauri |
 | Revisión ciega de la UI | Aprobada (#9) |
-| `.git` | Commit acotado `4668a24` y tag `subs-tauri-fase3-20261125` (45 archivos: `.gitignore`, ADR, ticket y `subs/tauri-app/` sin `target/`, `runtime/` ni tokens). Sin push. `subs/spike-tauri/` sigue untracked |
+| `.git` | Commits acotados `4668a24` (tag `subs-tauri-fase3-20261125`) y `0d4de34` (tag `subs-tauri-c2c3-20261125`); 45 archivos iniciales + 4 de C2/C3. Sin `target/`, `runtime/` ni tokens. Sin push. `subs/spike-tauri/` sigue untracked |
 
 Nota de cronología: los bundles se generaron a las 18:13/18:14, después del README que daba por ejecutada la verificación sin bundle. No presentarlos como parte de esa verificación anterior.
 
@@ -71,7 +71,7 @@ Nota de cronología: los bundles se generaron a las 18:13/18:14, después del RE
 | C2 | Migrar config real a `opciones.json` o declarar esas opciones fuera de alcance | **DECLARADO**: no se migra; 15 claves fijas, aviso en UI y test de no-filtrado |
 | C3 | Definir alcance del «default`: `indiesub.desktop`, `~/.local/bin/subs-now` o ambos | **DEFINIDO**: ambos; no activado todavía |
 | C4 | Rollback persistente fuera de `/tmp`, con backups de desktop, CLI y config | **HECHO**: copia persistente en `/home` (3,1 GB) y backups `.bak-20261125-182119` de los 3 archivos |
-| C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **HECHO**: commit `4668a24`, tag `subs-tauri-fase3-20261125` |
+| C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **HECHO**: commits `4668a24` / `0d4de34`, tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125` |
 | C6 | Build release e instalación reversible en user-space | **FAIL**: bundles debug; `.deb` no aplica en CachyOS (no hay `dpkg` y escribe `/usr`) |
 | C7 | Smoke test GUI en Wayland/KDE real | **FAIL**: E2E fue HTTP con XDG aislado, no WebKit real |
 | C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | Pendiente de re-ejecución en el momento del switch |
@@ -146,7 +146,7 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 2. Hechos: C2 declarado fuera de alcance y C3 definido como `.desktop` + CLI. Ninguno activado todavía.
 3. Ya no es pendiente: C3 quedó definido arriba.
 4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.
-5. Hecho: commit `4668a24` y tag `subs-tauri-fase3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
+5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
 6. Elegir artefacto: release/AppImage vs. binario debug actual, y decidir nombre/icono/`StartupWMClass` del launcher.
 7. Ensayar y cronometrar el rollback antes del primer cambio de `Exec`.
 8. Probar GUI real en Wayland/KDE, incluido `POST /reconectar` cuando Resolve se abre después de la app.
