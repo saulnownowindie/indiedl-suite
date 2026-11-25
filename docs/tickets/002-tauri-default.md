@@ -52,7 +52,7 @@ Promover antes sería cambiar la herramienta diaria por una que no hace el traba
 | `cargo check` / `tauri build --debug` | OK |
 | Bundles debug (históricos) | `deb/…_0.1.0_amd64.deb` 56.812.918 B (18:13), `appimage/…_0.1.0_amd64.AppImage` 160.070.136 B (18:14) |
 | Build release (2026-11-25) | Binario `target/release/subs-now-spike` 14.180.008 B, sha256 `52295a486e20a9f8a915fae58c9da36f7b4db0405c6839945b30914219a8fd29`; AppImage 113.973.752 B, sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`; deb release 3.913.938 B (no usar en CachyOS) |
-| Smoke AppImage release | `XDG_*` aislado en `/tmp/opencode/subs-release-smoke`; ejecutado 15 s con `--appimage-extract-and-run`, exit 124 por timeout esperado; creó `cache/com.indienow.subsnow.spike`, `data/.../WebKitCache`, `CacheStorage` y `salida/`; sin procesos residuales; config real sigue con sha256 `084fb92c…2611` |
+| Smoke AppImage release | `XDG_*` aislado en `/tmp/opencode/subs-release-smoke`; ejecutado 15 s con `--appimage-extract-and-run`, exit 124 por timeout esperado; creó `cache/com.indienow.subsnow.spike`, `data/.../WebKitCache`, `CacheStorage` y `salida/`; sin procesos residuales; config real sigue con sha256 `084fb92c…2611`. Smoke con `agent-desktop`: app `subs-now-spike` PID 178317 visible, ventana `Subs Now · Spike` 1280×800; el árbol de accesibilidad quedó `hidden/disabled` y el screenshot fue rechazado por Wayland (sin captura de ventana ni de display); se cerró con `close-app --force` (verificado). |
 | E2E `/tmp/opencode/probar_generacion_tauri_app.py` | TODO OK; guardián `503` en proyecto real; job `listo` 100 % en proyecto de prueba |
 | SRT generado en E2E | 3438 bytes en `state/salida/generado_prueba.srt` |
 | Timeline de prueba / `~/Documents` | Intactos; sin llamadas de timeline en el log |
@@ -75,7 +75,7 @@ Nota de cronología: los bundles se generaron a las 18:13/18:14, después del RE
 | C4 | Rollback persistente fuera de `/tmp`, con backups de desktop, CLI y config | **HECHO**: copia persistente en `/home` (3,1 GB) y backups `.bak-20261125-182119` de los 3 archivos |
 | C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **HECHO**: commits `4668a24` / `0d4de34`, tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125` |
 | C6 | Build release e instalación reversible en user-space | **PARCIAL**: AppImage release confirmado; falta smoke test GUI y decidir instalación. `.deb` descartado en CachyOS |
-| C7 | Smoke test GUI en Wayland/KDE real | **PARCIAL**: AppImage arrancó 15 s con XDG aislado y creó `WebKitCache`/`CacheStorage` (proceso vivo hasta el timeout, sin residuos); falta verificar controles por árbol de accesibilidad (`agent-desktop` no instalado) |
+| C7 | Smoke test GUI en Wayland/KDE real | **PARCIAL**: AppImage arranca, crea `WebKitCache`/`CacheStorage` y abre ventana `Subs Now · Spike` 1280×800 (`agent-desktop list-apps`/`list-windows`); no se pueden verificar controles: el árbol ATSPI queda `hidden/disabled` y `screenshot` es `PLATFORM_NOT_SUPPORTED` en Wayland. `agent-desktop` 1.3.1 instalado en `~/.npm-global`; app cerrada con `close-app --force` |
 | C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | Pendiente de re-ejecución en el momento del switch |
 
 Criterios de ejecución obligatoria antes de tocar el launcher:
@@ -151,5 +151,5 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
 6. Artefacto confirmado por Saúl el 2026-11-25: **AppImage release** (sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`). Falta decidir nombre/icono/`StartupWMClass` del launcher nuevo.
 7. Ensayar y cronometrar el rollback antes del primer cambio de `Exec`.
-8. Completar C7: verificar controles con árbol de accesibilidad (`agent-desktop` no está instalado; hace falta permiso para instalarlo) y probar `POST /reconectar` cuando Resolve se abre después de la app. El arranque real del AppImage ya pasó.
+8. C7 queda limitado por el entorno: `agent-desktop` 1.3.1 ya está instalado y confirmó app/ventana reales, pero en Wayland el árbol ATSPI sale `hidden/disabled` y no hay captura de ventana ni de display. Para verificar controles haría falta una sesión X11 o una prueba con `xvfb-run`; sigue pendiente además probar `POST /reconectar` cuando Resolve se abre después de la app.
 9. Aceptar o resolver que no hay cancelación real del job: al cerrar la app muere el worker y se pierde el trabajo en curso.
