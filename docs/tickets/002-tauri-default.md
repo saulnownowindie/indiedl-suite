@@ -23,7 +23,7 @@ El bloqueo para promoverla **no es técnico sino funcional y de negocio**:
 
 1. El generador tiene un guardián que sólo autoriza `Subs Now Spike Prueba` / `Spike Test`. Con `alertas octubre 2026` / `mac copy` responde `503`. Si se cambiara el launcher hoy, la app por defecto no podría generar en el proyecto real.
 2. La config real no se escribe (correcto) pero **se ignora**: tiene ~38 claves (SRT real, guion, `rango=full`, `usar_parakeet=false`, traducción, forced alignment, diccionario, reemplazos). En Tauri esas opciones están visibles pero deshabilitadas o con defaults distintos.
-3. Los bundles son de **debug** y están sin versionar; el rollback vive en `/tmp` (tmpfs, se pierde al reiniciar).
+3. Los bundles antiguos son de **debug**; ya existe un build release (2026-11-25). El rollback original vive en `/tmp` (tmpfs), pero hay copia persistente en `/home`.
 
 ## Decisión propuesta
 
@@ -50,7 +50,8 @@ Promover antes sería cambiar la herramienta diaria por una que no hace el traba
 | `py_compile` de `backend_worker.py` y `bridge.py` | OK |
 | `node --check ui/app.js` | OK |
 | `cargo check` / `tauri build --debug` | OK |
-| Bundles | `deb/…_0.1.0_amd64.deb` 56.812.918 B (18:13), `appimage/…_0.1.0_amd64.AppImage` 160.070.136 B (18:14), ejecutable |
+| Bundles debug (históricos) | `deb/…_0.1.0_amd64.deb` 56.812.918 B (18:13), `appimage/…_0.1.0_amd64.AppImage` 160.070.136 B (18:14) |
+| Build release (2026-11-25) | Binario `target/release/subs-now-spike` 14.180.008 B, sha256 `52295a486e20a9f8a915fae58c9da36f7b4db0405c6839945b30914219a8fd29`; AppImage 113.973.752 B, sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`; deb release 3.913.938 B (no usar en CachyOS) |
 | E2E `/tmp/opencode/probar_generacion_tauri_app.py` | TODO OK; guardián `503` en proyecto real; job `listo` 100 % en proyecto de prueba |
 | SRT generado en E2E | 3438 bytes en `state/salida/generado_prueba.srt` |
 | Timeline de prueba / `~/Documents` | Intactos; sin llamadas de timeline en el log |
@@ -72,7 +73,7 @@ Nota de cronología: los bundles se generaron a las 18:13/18:14, después del RE
 | C3 | Definir alcance del «default`: `indiesub.desktop`, `~/.local/bin/subs-now` o ambos | **DEFINIDO**: ambos; no activado todavía |
 | C4 | Rollback persistente fuera de `/tmp`, con backups de desktop, CLI y config | **HECHO**: copia persistente en `/home` (3,1 GB) y backups `.bak-20261125-182119` de los 3 archivos |
 | C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **HECHO**: commits `4668a24` / `0d4de34`, tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125` |
-| C6 | Build release e instalación reversible en user-space | **FAIL**: bundles debug; `.deb` no aplica en CachyOS (no hay `dpkg` y escribe `/usr`) |
+| C6 | Build release e instalación reversible en user-space | **PARCIAL**: release compilado (binario + AppImage); falta smoke test GUI y decidir instalación. `.deb` descartado en CachyOS |
 | C7 | Smoke test GUI en Wayland/KDE real | **FAIL**: E2E fue HTTP con XDG aislado, no WebKit real |
 | C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | Pendiente de re-ejecución en el momento del switch |
 
@@ -108,8 +109,8 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
    ```
 
 2. Backups **ejecutados el 2026-11-25 18:21:19** con `cp -a`, nunca `rm`: `indiesub.desktop`, `~/.local/bin/subs-now`, `subtitulos_config.json`. Sufijo `.bak-20261125-182119`; originales intactos.
-3. Código congelado el 2026-11-25: commit `4668a24` y tag `subs-tauri-fase3-20261125`, acotados a `.gitignore`, ADR, ticket y `subs/tauri-app/` (sin `target/`, `runtime/` ni tokens). Sin push. `subs/spike-tauri/` queda fuera y sigue untracked.
-4. Definir binario: build release o AppImage. No instalar el `.deb` en CachyOS. Crear primero un launcher nuevo `Subs Now · Tauri (spike).desktop` sin tocar `indiesub.desktop`; `update-desktop-database ~/.local/share/applications`.
+3. Código congelado el 2026-11-25: commits `4668a24` / `0d4de34` / `e1ee039` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`, acotados a `.gitignore`, ADR, ticket y `subs/tauri-app/` (sin `target/`, `runtime/` ni tokens). Sin push. `subs/spike-tauri/` queda fuera y sigue untracked.
+4. Artefacto release ya compilado el 2026-11-25: binario `target/release/subs-now-spike` (14.180.008 B, sha256 `52295a48…fd29`) y AppImage (113.973.752 B, sha256 `a663817c…7980`). **Recomendación: AppImage release** (user-space, sin `/usr`). El `.deb` release se descarta en CachyOS. Falta crear el launcher nuevo `Subs Now · Tauri (spike).desktop` sin tocar `indiesub.desktop` y correr `update-desktop-database ~/.local/share/applications`.
 5. Smoke test Wayland/KDE real: abrir, ver chip de health, editar una opción, cerrar/reabrir, confirmar persistencia en `opciones.json` y sha256 real idéntico.
 6. Sólo con OK de Saúl: `mv -n indiesub.desktop indiesub.desktop.bak-…`, dejar el nuevo como `indiesub.desktop`, alinear `~/.local/bin/subs-now`, re-verificar hash y arranque.
 7. Anotar binario usado, fecha/hora, hash/stat antes-después, resultado del E2E y tiempo invertido.
@@ -129,7 +130,7 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 | Config real ignorada | Cambian silenciosamente rango, motor, idioma, SRT y pistas; desaparecen traducción/forced alignment/diccionario | C2 declarado: aviso en UI + test de no-filtrado; mantener Tk accesible |
 | Rollback en tmpfs | Desaparece al reiniciar | Copiar a `/home` como paso 0 |
 | Código sin versionar | `git clean -fd` borra la app | Commit + tag con permiso |
-| Bundle debug / `.deb` | Fallo de arranque o instalación en `/usr` | Release o AppImage; verificar `resource_dir()` y `/health` |
+| Bundle debug / `.deb` | Fallo de arranque o instalación en `/usr` | Usar AppImage release o binario release; verificar `resource_dir()` y `/health` |
 | WebKit en Wayland/KDE sin probar | Ventana en blanco o inputs rotos | Smoke test real C7 |
 | Sin fallback a Tk | Si falta el venv, `elegir_python()` usa `python3` y muestra chip de error; no cae a Tk | Decidir fallback explícito o fail-visible documentado |
 | Entrada duplicada | `.desktop` y `~/.local/bin/subs-now` apuntan a cosas distintas | C3 definido: alinear ambos en el switch |
@@ -147,7 +148,7 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 3. Ya no es pendiente: C3 quedó definido arriba.
 4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.
 5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
-6. Elegir artefacto: release/AppImage vs. binario debug actual, y decidir nombre/icono/`StartupWMClass` del launcher.
+6. Confirmar el artefacto elegido (recomendado: AppImage release ya compilado) y decidir nombre/icono/`StartupWMClass` del launcher nuevo.
 7. Ensayar y cronometrar el rollback antes del primer cambio de `Exec`.
 8. Probar GUI real en Wayland/KDE, incluido `POST /reconectar` cuando Resolve se abre después de la app.
 9. Aceptar o resolver que no hay cancelación real del job: al cerrar la app muere el worker y se pierde el trabajo en curso.
