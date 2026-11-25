@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "casos": [
+    {
+      "id": "mac",
+      "proyecto": "alertas octubre 2026",
+      "timeline": "mac copy",
+      "salida": "generado_corpus_mac.srt",
+      "nota": "Solo lectura de Resolve; salida en XDG aislado; no toca SRT del usuario"
+    },
+    {
+      "id": "ciudad_mansa",
+      "proyecto": "alertas octubre 2026",
+      "timeline": "ciudad mansa",
+      "salida": "generado_corpus_ciudad_mansa.srt",
+      "nota": "Solo lectura de Resolve; salida en XDG aislado; no toca SRT del usuario"
+    }
+  ]
+}

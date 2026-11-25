@@ -117,8 +117,8 @@ fn arrancar_bridge(
     let script = script_recurso(app);
 
     // BRIDGE_PORT=0: el sistema elige un puerto libre y el bridge lo imprime.
-    let mut child = Command::new(&python)
-        .arg(&script)
+    let mut cmd = Command::new(&python);
+    cmd.arg(&script)
         .env("BRIDGE_PORT", "0")
         .env("SUBS_SPIKE_CONFIG_DIR", &config)
         .env("SUBS_SPIKE_STATE_DIR", &state)
@@ -130,7 +130,15 @@ fn arrancar_bridge(
         .env("WAYLAND_DISPLAY", "")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    // C1 es política efímera: sólo se propaga si el lanzador la puso.
+    // Nunca se lee ni se escribe desde el WebView.
+    if let Ok(c1) = std::env::var("SUBS_SPIKE_C1_ALLOW") {
+        if !c1.is_empty() {
+            cmd.env("SUBS_SPIKE_C1_ALLOW", c1);
+        }
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("no se pudo arrancar el bridge ({:?}): {e}", python))?;
 

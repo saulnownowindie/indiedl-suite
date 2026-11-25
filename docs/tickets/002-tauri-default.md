@@ -21,7 +21,7 @@ Desde entonces se cerraron las verificaciones técnicas: paridad byte-a-byte del
 
 El bloqueo para promoverla **no es técnico sino funcional y de negocio**:
 
-1. El generador tiene un guardián que sólo autoriza `Subs Now Spike Prueba` / `Spike Test`. Con `alertas octubre 2026` / `mac copy` responde `503`. Si se cambiara el launcher hoy, la app por defecto no podría generar en el proyecto real.
+1. El generador tenía un guardián que sólo autorizaba `Subs Now Spike Prueba` / `Spike Test`. C1 lo sustituyó por una allowlist versionada (`CONFIG_DIR/c1-allowlist.json` o `SUBS_SPIKE_C1_ALLOW`), cerrada por defecto: sin entrada autorizada sigue dando `503`, pero ya se probó generando en `mac copy` y `ciudad mansa` con inmutables. Falta decidir si esa política se usa en la app diaria.
 2. La config real no se escribe (correcto) pero **se ignora**: tiene ~38 claves (SRT real, guion, `rango=full`, `usar_parakeet=false`, traducción, forced alignment, diccionario, reemplazos). En Tauri esas opciones están visibles pero deshabilitadas o con defaults distintos.
 3. Los bundles antiguos son de **debug**; ya existe un build release (2026-11-25). El rollback original vive en `/tmp` (tmpfs), pero hay copia persistente en `/home`.
 
@@ -32,7 +32,7 @@ El bloqueo para promoverla **no es técnico sino funcional y de negocio**:
 El gate de uso real, sin relajar los inmutables de seguridad, es:
 
 1. Habilitar generación en proyecto real manteniendo `solo_srt=True`, `plantilla=None`, SRT dentro del XDG de la app, sin traducción ni forced alignment, sin guardar `subtitulos_config.json`, sin importar el SRT al Media Pool y sin agregar clips a la timeline.
-2. Repetir la comparación byte-a-byte del SRT generado en proyecto real contra el motor Python directo, en el corpus real, con `diff = 0`.
+2. ~~Repetir la comparación byte-a-byte del SRT generado en proyecto real contra el motor Python directo, en el corpus real, con `diff = 0`.~~ **Hecho en C1**: `resumen=2/2 byte_a_byte diff=0 restauracion=ok`.
 3. Verificar arranque desde el `.desktop` real (no `tauri dev`), con binario instalado y bridge levantado, confirmando sha256 y stat de la config real.
 4. Recién entonces reemplazar `Exec`, con backup y rollback ensayado.
 
@@ -46,7 +46,7 @@ Promover antes sería cambiar la herramienta diaria por una que no hace el traba
 | --- | --- |
 | Paridad en `subs/spike-tauri/tests/harness_paridad.py` | 12/12 familias, sha256 idéntico |
 | Paridad en `subs/tauri-app/tests/harness_paridad.py` | 12/12 familias |
-| Tests en `subs/tauri-app/tests/` | 14/14 (`test_gates` 2, `test_opciones` 8, `test_sanitizacion` 4) |
+| Tests en `subs/tauri-app/tests/` | 23/23 (`test_gates` 2, `test_opciones` 8, `test_sanitizacion` 4, `test_c1` 9) |
 | `py_compile` de `backend_worker.py` y `bridge.py` | OK |
 | `node --check ui/app.js` | OK |
 | `cargo check` / `tauri build --debug` | OK |
@@ -56,6 +56,7 @@ Promover antes sería cambiar la herramienta diaria por una que no hace el traba
 | E2E `/tmp/opencode/probar_generacion_tauri_app.py` | TODO OK; guardián `503` en proyecto real; job `listo` 100 % en proyecto de prueba |
 | SRT generado en E2E | 3438 bytes en `state/salida/generado_prueba.srt` |
 | Timeline de prueba / `~/Documents` | Intactos; sin llamadas de timeline en el log |
+| Corpus C1 real (2026-11-25) | `tests/harness_paridad.py corpus --manifest tests/fixtures/corpus_real.json` bajo scope con `OMP_NUM_THREADS=2 ORT_NUM_THREADS=2`: `mac` y `ciudad_mansa` byte-a-byte, sha worker==python, `diff=""`, `resumen=2/2 byte_a_byte diff=0 restauracion=ok`, exit 0 en `/tmp/opencode/c1_corpus_ok.log`. Config real sha256 `084fb92c…2611` intacta. |
 | Negativos del bridge | 401 token/host, 405 método, 404 path, 400 payload inválido |
 | Config real `~/.local/share/Subs-Now/subtitulos_config.json` | sha256 `084fb92c0f929db78f3e74679f239bc2b9df2efe9177b0eecc008c9971102611`; 1105 bytes; mtime `2026-11-25 18:27:15 -0300` (medido el 25/11). Cambió fuera del spike respecto al backup de las 18:21:19 |
 | Rollback del spike | Original `/tmp/opencode/rollback/spike-tauri-20261125-174033` (3,1 GB, tmpfs) y copia persistente `~/indiedl-suite/subs/.rollback-tauri-20261125-174033` (3,1 GB, verificada el 25/11; sin tokens) |
@@ -69,7 +70,7 @@ Nota de cronología: los bundles se generaron a las 18:13/18:14, después del RE
 
 | # | Criterio | Estado hoy |
 | --- | --- | --- |
-| C1 | Generar en proyecto/timeline reales, o declarar formalmente que Tauri es sólo spike | **FAIL**: guardián `503` |
+| C1 | Generar en proyecto/timeline reales con paridad `diff = 0` en corpus real | **PASS**: allowlist opt-in; `mac` y `ciudad_mansa` byte-a-byte, `resumen=2/2`, `restauracion=ok`; sin default |
 | C2 | Migrar config real a `opciones.json` o declarar esas opciones fuera de alcance | **DECLARADO**: no se migra; 15 claves fijas, aviso en UI y test de no-filtrado |
 | C3 | Definir alcance del «default`: `indiesub.desktop`, `~/.local/bin/subs-now` o ambos | **DEFINIDO**: ambos; no activado todavía |
 | C4 | Rollback persistente fuera de `/tmp`, con backups de desktop, CLI y config | **HECHO**: copia persistente en `/home` (3,1 GB) y backups `.bak-20261125-182119` de los 3 archivos |
@@ -144,7 +145,7 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 
 ## Falta
 
-1. Abrir la compuerta de generación en proyecto real con los inmutables actuales y medir paridad byte-a-byte en corpus real (`diff = 0`). Es el bloqueo principal.
+1. Hecho: C1 quedó verde con allowlist opt-in, generación real y paridad `2/2` (`diff=0`). Falta decidir si esa allowlist se usa en la app diaria; NO activar default sin OK explícito.
 2. Hechos: C2 declarado fuera de alcance y C3 definido como `.desktop` + CLI. Ninguno activado todavía.
 3. Ya no es pendiente: C3 quedó definido arriba.
 4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.

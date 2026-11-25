@@ -1,0 +1,10 @@
+{
+  "familia": "mac",
+  "sha_worker": "894be9c55b98eb44fd5cf5ce7d8e3ebd7aededefe2a103405eddfde4a2c5110b",
+  "sha_python": "894be9c55b98eb44fd5cf5ce7d8e3ebd7aededefe2a103405eddfde4a2c5110b",
+  "bytes_worker": 5726,
+  "bytes_python": 5726,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

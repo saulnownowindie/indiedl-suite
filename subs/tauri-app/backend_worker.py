@@ -27,8 +27,10 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import traceback
+from collections import namedtuple
 from pathlib import Path
 
 # Canal exclusivo del protocolo, antes de cualquier redirección de stdout.
@@ -53,11 +55,97 @@ for _directorio in (RUNTIME, CONFIG_DIR, STATE_DIR, CACHE_DIR, LOCK_DIR, SALIDA_
 
 _cfg_lock = threading.Lock()
 
-# Generación: SOLO este proyecto de Resolve. Nunca el real del usuario.
+# Generación: el fixture siempre; el proyecto real SOLO por allowlist explícita.
 PROYECTO_PRUEBA = "Subs Now Spike Prueba"
 TIMELINE_PRUEBA = "Spike Test"
 SRT_PRUEBA = SALIDA_DIR / "generado_prueba.srt"
 OPCIONES_FILE = CONFIG_DIR / "opciones.json"
+C1_ALLOWLIST_FILE = CONFIG_DIR / "c1-allowlist.json"
+C1_ENV = "SUBS_SPIKE_C1_ALLOW"
+
+EntradaC1 = namedtuple("EntradaC1", "id proyecto timeline salida")
+FIXTURE = EntradaC1("fixture", PROYECTO_PRUEBA, TIMELINE_PRUEBA, "generado_prueba.srt")
+_C1_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,59}$")
+_C1_SALIDA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,78}\.srt$")
+
+
+def _parsear_c1(texto):
+    """Parsea una fuente de allowlist C1. Cualquier error => fuente ignorada."""
+    try:
+        datos = json.loads(texto)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(datos, dict) or type(datos.get("version")) is not int:
+        return []
+    if datos.get("version") != 1:
+        return []
+    permitidos = datos.get("allowed")
+    if not isinstance(permitidos, list) or not 1 <= len(permitidos) <= 4:
+        return []
+    resultado = []
+    vistos = set()
+    claves_requeridas = {"id", "proyecto", "timeline", "salida"}
+    claves_permitidas = claves_requeridas | {"nota"}
+    for item in permitidos:
+        if not isinstance(item, dict):
+            return []
+        claves = set(item)
+        if not claves_requeridas <= claves or not claves <= claves_permitidas:
+            return []
+        ident, proyecto, timeline, salida = (
+            item["id"],
+            item["proyecto"],
+            item["timeline"],
+            item["salida"],
+        )
+        if (
+            not isinstance(ident, str)
+            or not _C1_ID_RE.match(ident)
+            or ident == FIXTURE.id
+        ):
+            return []
+        if ident in vistos:
+            return []
+        for valor in (proyecto, timeline):
+            if not isinstance(valor, str) or not valor.strip() or len(valor) > 120:
+                return []
+        if not isinstance(salida, str) or not _C1_SALIDA_RE.match(salida):
+            return []
+        if ".." in salida or "/" in salida or "\\" in salida:
+            return []
+        if Path(SALIDA_DIR, salida).resolve().parent != SALIDA_DIR.resolve():
+            return []
+        vistos.add(ident)
+        resultado.append(EntradaC1(ident, proyecto.strip(), timeline.strip(), salida))
+    return resultado
+
+
+def _c1_cargar():
+    """Congela la allowlist al importar: archivo versionado + env efímera."""
+    entradas = [FIXTURE]
+    vistos = {FIXTURE.id}
+    fuentes = []
+    if (
+        C1_ALLOWLIST_FILE.is_file()
+        and not C1_ALLOWLIST_FILE.is_symlink()
+        and C1_ALLOWLIST_FILE.stat().st_size <= 16 * 1024
+        and not (C1_ALLOWLIST_FILE.stat().st_mode & 0o022)
+    ):
+        try:
+            fuentes.append(C1_ALLOWLIST_FILE.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            pass
+    if os.environ.get(C1_ENV):
+        fuentes.append(os.environ[C1_ENV])
+    for texto in fuentes:
+        for entrada in _parsear_c1(texto):
+            if entrada.id not in vistos:
+                vistos.add(entrada.id)
+                entradas.append(entrada)
+    return entradas
+
+
+_C1_ENTRADAS = _c1_cargar()
 
 # Redirección ANTES de importar: _TG congela CACHE_TRAD_FILE durante el import.
 # Asignación DIRECTA, no setdefault: si la shell trae SUBS_* heredado, el motor
@@ -407,9 +495,10 @@ class ReadOnlyBackend:
         return [motor.SOLO] + nombres
 
     @_sin_ruido
-    def _cfg_generacion(self):
+    def _cfg_generacion(self, entrada=None):
         # Parte del estado editable del spike; DESPUÉS se imponen los
         # inmutables de seguridad. Así las opciones seguras sí llegan al motor.
+        entrada = entrada or FIXTURE
         with _cfg_lock:
             cfg = dict(_cfg_spike)
         # Normaliza también el estado inicial (viene de `cargar_config()` o del
@@ -424,7 +513,7 @@ class ReadOnlyBackend:
             {
                 # Frontera dura: nada de esto puede venir de la UI.
                 "guion": "",
-                "srt": str(SRT_PRUEBA),
+                "srt": str(SALIDA_DIR / entrada.salida),
                 "subs": True,
                 "txt": False,
                 "comparar": False,
@@ -450,19 +539,17 @@ class ReadOnlyBackend:
         )
         return cfg
 
-    def _verificar_proyecto_prueba(self):
+    def _verificar_proyecto_permitido(self):
         if motor is None:
-            raise RuntimeError(f"Resolve no disponible: {_motor_error}")
+            raise RuntimeError("Resolve no disponible.")
         info = motor.leer_timeline_actual()
         if not info:
             raise RuntimeError("No hay timeline abierta en Resolve.")
-        proyecto, nombre = info
-        if proyecto != PROYECTO_PRUEBA or nombre != TIMELINE_PRUEBA:
-            raise RuntimeError(
-                f"Generación bloqueada: proyecto '{proyecto}', timeline '{nombre}'. "
-                f"Se permite sólo '{PROYECTO_PRUEBA}' / '{TIMELINE_PRUEBA}'."
-            )
-        return proyecto
+        for entrada in _C1_ENTRADAS:
+            if info == (entrada.proyecto, entrada.timeline):
+                return entrada
+        # Sin nombres, paths ni valores permitidos: el mensaje viaja al WebView.
+        raise RuntimeError("Generación bloqueada: proyecto/timeline no autorizados.")
 
 
 _trabajo = {"id": 0, "estado": "sin_iniciar"}
@@ -477,23 +564,35 @@ def _snapshot_durante_generacion():
     return _trabajo.get("snapshot")
 
 
-def _ejecutar_generacion(ident, cfg):
+def _ejecutar_generacion(ident, cfg, entrada_id):
     def progreso(pct, mensaje=""):
         with _trabajo_lock:
             if _trabajo.get("id") == ident:
                 _trabajo["progreso"] = int(pct or 0)
                 _trabajo["mensaje"] = str(mensaje)[:400]
 
+    destino = Path(cfg["srt"])
     try:
-        # Re-check justo antes de escribir: el usuario pudo cambiar de proyecto
-        # en Resolve mientras el hilo esperaba. Con solo_srt=True no se toca la
-        # timeline de todos modos, pero el guardián evita generar SRT "a ciegas".
+        # Preflight: si el directorio aislado no permite escribir, el motor
+        # caería a ~/Documents. No llamamos a generar en ese caso.
+        fd, temporal = tempfile.mkstemp(dir=SALIDA_DIR, prefix=".indie-c1-")
+        os.close(fd)
+        os.unlink(temporal)
+        # Re-check justo antes de escribir y con el MISMO id: el usuario pudo
+        # cambiar de proyecto mientras el hilo esperaba.
         with (
             contextlib.redirect_stdout(sys.stderr),
             contextlib.redirect_stderr(sys.stderr),
         ):
-            backend._verificar_proyecto_prueba()
+            entrada = backend._verificar_proyecto_permitido()
+            if entrada.id != entrada_id:
+                raise RuntimeError(
+                    "Generación bloqueada: el proyecto cambió durante el job."
+                )
             motor.generar(cfg, progreso)
+        # Postcondición: la salida existe y sigue dentro del XDG aislado.
+        if not destino.is_file() or destino.resolve().parent != SALIDA_DIR.resolve():
+            raise RuntimeError("La salida quedó fuera del entorno aislado.")
     except Exception as exc:
         with _trabajo_lock:
             ultimo = _trabajo.get("mensaje", "")
@@ -509,7 +608,7 @@ def _ejecutar_generacion(ident, cfg):
                 estado="listo",
                 progreso=100,
                 resultado={
-                    "srt": str(SRT_PRUEBA),
+                    "srt": destino.name,
                     "mensaje": _trabajo.get("mensaje", ""),
                 },
                 error=None,
@@ -524,12 +623,12 @@ class _Generador(ReadOnlyBackend):
                 return {"job": _trabajo["id"], "ya_corriendo": True}
         # Verificar y capturar el snapshot FUERA del lock: Resolve puede tardar
         # segundos y un `generar_estado` concurrente no debe bloquearse.
-        self._verificar_proyecto_prueba()
+        entrada = self._verificar_proyecto_permitido()
         snapshot = {
             "timeline": self.info_timeline(),
             "pistas": self.pistas(),
         }
-        cfg = self._cfg_generacion()
+        cfg = self._cfg_generacion(entrada)
         with _trabajo_lock:
             if _trabajo.get("estado") == "corriendo":
                 return {"job": _trabajo["id"], "ya_corriendo": True}
@@ -545,7 +644,7 @@ class _Generador(ReadOnlyBackend):
                 snapshot=snapshot,
             )
         threading.Thread(
-            target=_ejecutar_generacion, args=(ident, cfg), daemon=True
+            target=_ejecutar_generacion, args=(ident, cfg, entrada.id), daemon=True
         ).start()
         return {"job": ident, "ya_corriendo": False}
 

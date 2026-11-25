@@ -1,0 +1,10 @@
+{
+  "familia": "ciudad_mansa",
+  "sha_worker": "dbf59a0d7fff27534cf1ced9aec4c64e872ff896c68e07e833b2f82d7d1ca15a",
+  "sha_python": "dbf59a0d7fff27534cf1ced9aec4c64e872ff896c68e07e833b2f82d7d1ca15a",
+  "bytes_worker": 21967,
+  "bytes_python": 21967,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}
