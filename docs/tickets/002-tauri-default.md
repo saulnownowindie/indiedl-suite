@@ -57,6 +57,7 @@ Promover antes sería cambiar la herramienta diaria por una que no hace el traba
 | SRT generado en E2E | 3438 bytes en `state/salida/generado_prueba.srt` |
 | Timeline de prueba / `~/Documents` | Intactos; sin llamadas de timeline en el log |
 | Corpus C1 real (2026-11-25) | `tests/harness_paridad.py corpus --manifest tests/fixtures/corpus_real.json` bajo scope con `OMP_NUM_THREADS=2 ORT_NUM_THREADS=2`: `mac` y `ciudad_mansa` byte-a-byte, sha worker==python, `diff=""`, `resumen=2/2 byte_a_byte diff=0 restauracion=ok`, exit 0 en `/tmp/opencode/c1_corpus_ok.log`. Config real sha256 `084fb92c…2611` intacta. |
+| Launcher opt-in (2026-11-25) | `~/.local/share/applications/subs-now-tauri-spike.desktop` creado y validado con `desktop-file-validate`; `Name=Subs Now · Tauri (spike)`, `Exec` apunta al AppImage release con `--appimage-extract-and-run`, `Icon` en `subs/tauri-app/src-tauri/icons/icon.png`, `StartupWMClass=subs-now-spike` (WM_CLASS sondeado con `xprop` bajo Xvfb). `update-desktop-database` ejecutado. NO toca `indiesub.desktop` ni `~/.local/bin/subs-now`. |
 | Negativos del bridge | 401 token/host, 405 método, 404 path, 400 payload inválido |
 | Config real `~/.local/share/Subs-Now/subtitulos_config.json` | sha256 `084fb92c0f929db78f3e74679f239bc2b9df2efe9177b0eecc008c9971102611`; 1105 bytes; mtime `2026-11-25 18:27:15 -0300` (medido el 25/11). Cambió fuera del spike respecto al backup de las 18:21:19 |
 | Rollback del spike | Original `/tmp/opencode/rollback/spike-tauri-20261125-174033` (3,1 GB, tmpfs) y copia persistente `~/indiedl-suite/subs/.rollback-tauri-20261125-174033` (3,1 GB, verificada el 25/11; sin tokens) |
@@ -75,7 +76,7 @@ Nota de cronología: los bundles se generaron a las 18:13/18:14, después del RE
 | C3 | Definir alcance del «default`: `indiesub.desktop`, `~/.local/bin/subs-now` o ambos | **DEFINIDO**: ambos; no activado todavía |
 | C4 | Rollback persistente fuera de `/tmp`, con backups de desktop, CLI y config | **HECHO**: copia persistente en `/home` (3,1 GB) y backups `.bak-20261125-182119` de los 3 archivos |
 | C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **HECHO**: commits `4668a24` / `0d4de34`, tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125` |
-| C6 | Build release e instalación reversible en user-space | **PARCIAL**: AppImage release confirmado; falta smoke test GUI y decidir instalación. `.deb` descartado en CachyOS |
+| C6 | Build release e instalación reversible en user-space | **PARCIAL**: AppImage release confirmado, C7 PASS y launcher opt-in creado/validado; sigue sin instalarse como app por defecto. `.deb` descartado en CachyOS |
 | C7 | Smoke test GUI en Wayland/KDE real | **PASS (con X11/Xvfb)**: la UI real se ve correcta en ventana 1280×800 (`/tmp/opencode/c7_xvfb_real.png`); en Wayland el árbol ATSPI no sirve y la captura está bloqueada, pero en X11 se verifican las 3 zonas, controles y CTA. Requiere `GDK_BACKEND=x11`, `LIBGL_ALWAYS_SOFTWARE=1`, `WEBKIT_DISABLE_COMPOSITING_MODE=1` y `XDG_RUNTIME_DIR`; `xorg-server-xvfb` instalado por Saúl |
 | C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | Pendiente de re-ejecución en el momento del switch |
 
@@ -150,7 +151,7 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 3. Ya no es pendiente: C3 quedó definido arriba.
 4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.
 5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
-6. Artefacto confirmado por Saúl el 2026-11-25: **AppImage release** (sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`). Falta decidir nombre/icono/`StartupWMClass` del launcher nuevo.
+6. Artefacto confirmado por Saúl el 2026-11-25: **AppImage release** (sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`). Launcher opt-in creado y validado en `~/.local/share/applications/subs-now-tauri-spike.desktop` con nombre, icono y `StartupWMClass=subs-now-spike` verificados. Falta decidir si se instala/copia el AppImage a una ruta estable y ejecutar C8 antes del switch.
 7. Ensayar y cronometrar el rollback antes del primer cambio de `Exec`.
 8. C7 cerrado con `xvfb-run` + binario release: captura real verificada en `/tmp/opencode/c7_xvfb_real.png`. Sigue pendiente sólo probar `POST /reconectar` cuando Resolve se abre después de la app.
 9. Aceptar o resolver que no hay cancelación real del job: al cerrar la app muere el worker y se pierde el trabajo en curso.
