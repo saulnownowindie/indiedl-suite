@@ -1,0 +1,10 @@
+{
+  "familia": "offset_pos",
+  "sha_worker": "6b044b4e90c91bbd4f3228fa20a6892a0b14c5982b540e1a7f368951394f70bf",
+  "sha_python": "6b044b4e90c91bbd4f3228fa20a6892a0b14c5982b540e1a7f368951394f70bf",
+  "bytes_worker": 3481,
+  "bytes_python": 3481,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

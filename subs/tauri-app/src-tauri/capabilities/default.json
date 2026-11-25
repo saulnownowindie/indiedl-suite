@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permisos mínimos: la UI no habla con el bridge, sólo con comandos Rust",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

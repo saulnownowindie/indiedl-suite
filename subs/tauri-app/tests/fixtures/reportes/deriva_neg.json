@@ -1,0 +1,10 @@
+{
+  "familia": "deriva_neg",
+  "sha_worker": "f3bc4c0777dc5431005bd7309a1265cc0ca727e0f3ac5c52c477156afe03263c",
+  "sha_python": "f3bc4c0777dc5431005bd7309a1265cc0ca727e0f3ac5c52c477156afe03263c",
+  "bytes_worker": 3437,
+  "bytes_python": 3437,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

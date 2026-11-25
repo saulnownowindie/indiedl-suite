@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Bridge HTTP local de SOLO LECTURA para el spike Tauri de Subs-Now.
+
+- Escucha únicamente en 127.0.0.1.
+- Whitelist: GET /health|/config|/opciones|/timeline|/pistas|/plantillas|/generar_estado
+  y POST /opciones (sólo memoria del worker), /reconectar (reinicia el worker
+  para volver a enlazar Resolve) y /generar (escribe el SRT de prueba).
+  Cualquier otro método o path devuelve 405/404.
+- Token: se lee por stdin (lo genera Rust). Nunca por argv, disco ni WebView.
+  Sin stdin se genera uno efímero en memoria (sólo para pruebas locales).
+- NO importa `subtitulos`: delega en `backend_worker.py` por JSON lines.
+- /health no toca el worker, así que responde aunque Resolve esté caído.
+- Sin CORS y con validación estricta de Host contra DNS-rebinding.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import select
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent
+RUNTIME = Path(os.environ.get("SUBS_SPIKE_RUNTIME_DIR") or APP / "runtime")
+STATE_DIR = Path(os.environ.get("SUBS_SPIKE_STATE_DIR") or RUNTIME / "state")
+RUNTIME.mkdir(parents=True, exist_ok=True)
+STATE_DIR.mkdir(parents=True, exist_ok=True)
+LOG_FILE = STATE_DIR / "bridge-worker.log"
+_log_worker = None
+
+PORT = int(os.environ.get("BRIDGE_PORT") or "8787")
+HOST = "127.0.0.1"
+ESPERA_WORKER_S = 10.0  # import de `subtitulos` / lectura fría de plantillas
+ESPERA_ARRANQUE_S = 10.0
+
+METODOS = {
+    "/config": "config",
+    "/opciones": "opciones",
+    "/timeline": "info_timeline",
+    "/pistas": "pistas",
+    "/plantillas": "plantillas",
+    "/generar_estado": "generar_estado",
+}
+POST_METODOS = {
+    "/opciones": "opciones_actualizar",
+    "/generar": "generar_iniciar",
+}
+LIMITE_BODY = 64 * 1024
+
+
+def _leer_token() -> str:
+    try:
+        if not sys.stdin.isatty():
+            linea = sys.stdin.readline().strip()
+            if linea:
+                return linea
+    except Exception:
+        pass
+    # Sin stdin (sólo pruebas locales) se genera un token efímero NUEVO;
+    # NUNCA se reutiliza ni se escribe `runtime/bridge.token`.
+    return secrets.token_urlsafe(32)
+
+
+TOKEN = _leer_token()
+
+_entorno = os.environ.copy()
+_entorno["DISPLAY"] = ""
+_entorno["WAYLAND_DISPLAY"] = ""
+_worker = None
+_worker_lock = threading.Lock()
+_contador = 0
+_listo = threading.Event()
+_resolve_ok = False  # el worker puede estar vivo pero sin motor de Resolve
+
+
+def _esperar_listo(proc):
+    """Consume el handshake `ready` del worker sin bloquear el servidor."""
+    global _resolve_ok
+    try:
+        listos, _, _ = select.select([proc.stdout], [], [], ESPERA_ARRANQUE_S)
+        if listos:
+            linea = proc.stdout.readline()
+            if linea:
+                msg = json.loads(linea)
+                if msg.get("ready") is True:
+                    _resolve_ok = bool(msg.get("resolve"))
+                    _listo.set()
+    except Exception:
+        pass
+
+
+def _limpiar_temporales():
+    """Si el bridge murió a mitad de generación, quedan .tmp en runtime/."""
+    for tmp in RUNTIME.glob(".indie-*.tmp"):
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _abrir_log():
+    """Log rotado del worker; NUNCA se expone al WebView ni contiene el token."""
+    global _log_worker
+    if _log_worker is not None and not _log_worker.closed:
+        _log_worker.close()
+    try:
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 1_000_000:
+            LOG_FILE.replace(LOG_FILE.with_name(LOG_FILE.name + ".1"))
+    except OSError:
+        pass
+    _log_worker = LOG_FILE.open("ab", buffering=0)
+    return _log_worker
+
+
+def _iniciar_worker():
+    global _worker, _resolve_ok
+    _limpiar_temporales()
+    _listo.clear()
+    _resolve_ok = False
+    _worker = subprocess.Popen(
+        [sys.executable, str(APP / "backend_worker.py")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=_abrir_log(),
+        env=_entorno,
+        text=True,
+        bufsize=1,
+    )
+    threading.Thread(target=_esperar_listo, args=(_worker,), daemon=True).start()
+
+
+_iniciar_worker()
+
+
+def _reiniciar_worker():
+    global _worker
+    if _worker is not None and _worker.poll() is None:
+        try:
+            _worker.kill()
+            _worker.wait(timeout=2)
+        except Exception:
+            pass
+    _iniciar_worker()
+
+
+def _reconectar():
+    """Reinicia el worker para que vuelva a importar Resolve si se abrió tarde."""
+    with _worker_lock:
+        _reiniciar_worker()
+        if not _listo.wait(ESPERA_ARRANQUE_S):
+            return False, {
+                "code": "worker_no_listo",
+                "message": "el motor no terminó de cargar",
+            }
+        return True, {
+            "worker": "up",
+            "resolve": "up" if _resolve_ok else "down",
+        }
+
+
+def _llamworker(metodo: str, params=None):
+    """Devuelve (ok, payload). Serializa requests y valida el id de respuesta:
+    una línea tardía de un request expirado nunca se sirve como propia."""
+    global _contador
+    with _worker_lock:
+        if _worker is None or _worker.poll() is not None:
+            _iniciar_worker()
+        if not _listo.wait(ESPERA_ARRANQUE_S):
+            _reiniciar_worker()
+            return False, {
+                "code": "worker_no_listo",
+                "message": "el motor no terminó de cargar",
+            }
+        _contador += 1
+        ident = _contador
+        vencimiento = time.monotonic() + ESPERA_WORKER_S
+        try:
+            req = {"id": ident, "method": metodo, "params": params}
+            _worker.stdin.write(json.dumps(req) + "\n")
+            _worker.stdin.flush()
+            while True:
+                restante = vencimiento - time.monotonic()
+                if restante <= 0:
+                    _reiniciar_worker()
+                    return False, {
+                        "code": "worker_timeout",
+                        "message": f"{metodo} tardó más de {ESPERA_WORKER_S}s",
+                    }
+                listos, _, _ = select.select([_worker.stdout], [], [], restante)
+                if not listos:
+                    continue
+                linea = _worker.stdout.readline()
+                if not linea:
+                    _reiniciar_worker()
+                    return False, {
+                        "code": "worker_caido",
+                        "message": "worker cerró stdout",
+                    }
+                try:
+                    resp = json.loads(linea)
+                except json.JSONDecodeError:
+                    continue  # ruido inesperado: nunca rompe el protocolo
+                if resp.get("id") != ident:
+                    continue  # respuesta tardía de otro request
+                break
+        except Exception as exc:
+            _reiniciar_worker()
+            return False, {
+                "code": type(exc).__name__,
+                "message": str(exc)[:300],
+                "detalle": traceback.format_exc()[-300:],
+            }
+        if "error" in resp:
+            return False, resp["error"]
+        return True, resp.get("result")
+
+
+def _sanitizar(mensaje) -> str:
+    """Ningún path, traceback ni detalle interno llega al WebView."""
+    limpio = str(mensaje or "").strip().splitlines()
+    texto = limpio[0] if limpio else "error del worker"
+    texto = re.sub(r"(?:/[\w.\-]+){2,}", "[ruta]", texto)
+    return texto[:300]
+
+
+def _sanitizar_objeto(valor):
+    """Aplica `_sanitizar` a todos los strings del payload, incluso en `result`."""
+    if isinstance(valor, str):
+        # Los strings vacíos son valores legítimos de configuración, no errores.
+        return _sanitizar(valor) if valor.strip() else valor
+    if isinstance(valor, list):
+        return [_sanitizar_objeto(v) for v in valor]
+    if isinstance(valor, dict):
+        return {clave: _sanitizar_objeto(v) for clave, v in valor.items()}
+    return valor
+
+
+def _estado_error(payload: dict) -> int:
+    codigo = str(payload.get("code") or "")
+    if codigo == "job_en_curso" or "job_en_curso" in str(payload.get("message") or ""):
+        return 409
+    if codigo in {"ValueError", "KeyError", "TypeError"}:
+        return 400
+    return 503
+
+
+class Manejador(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _salir(self, status: int, payload: dict):
+        cuerpo = json.dumps(_sanitizar_objeto(payload), ensure_ascii=False).encode(
+            "utf-8"
+        )
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def _autorizado(self) -> bool:
+        host = (self.headers.get("Host") or "").lower()
+        if host != f"{HOST}:{PORT}":
+            return False
+        token = self.headers.get("X-Subs-Token") or ""
+        try:
+            return secrets.compare_digest(token.encode("ascii"), TOKEN.encode("ascii"))
+        except UnicodeEncodeError:
+            return False
+
+    def do_GET(self):
+        if not self._autorizado():
+            self._salir(
+                401, {"code": "no_autorizado", "message": "token/host inválido"}
+            )
+            return
+        ruta = self.path.split("?", 1)[0]
+        if ruta == "/health":
+            self._salir(
+                200,
+                {
+                    "ok": True,
+                    "pid": os.getpid(),
+                    "worker": (
+                        "up"
+                        if _listo.is_set()
+                        and _worker is not None
+                        and _worker.poll() is None
+                        else "cargando"
+                        if _worker is not None and _worker.poll() is None
+                        else "down"
+                    ),
+                    "resolve": "up" if _resolve_ok else "down",
+                    "ts": time.time(),
+                },
+            )
+            return
+        metodo = METODOS.get(ruta)
+        if metodo is None:
+            self._salir(404, {"code": "no_encontrado", "message": ruta})
+            return
+        ok, payload = _llamworker(metodo)
+        if ok:
+            self._salir(200, {"ok": True, "result": payload})
+        else:
+            self._salir(
+                _estado_error(payload),
+                {
+                    "code": payload.get("code", "error"),
+                    "message": _sanitizar(payload.get("message")),
+                },
+            )
+
+    def _cuerpo(self):
+        try:
+            largo = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            largo = -1
+        if largo < 0 or largo > LIMITE_BODY:
+            return None, "cuerpo demasiado grande o longitud inválida"
+        crudo = self.rfile.read(largo) if largo else b""
+        if not crudo:
+            return None, None
+        try:
+            datos = json.loads(crudo.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, "el cuerpo debe ser JSON"
+        if not isinstance(datos, dict):
+            return None, "el cuerpo debe ser un objeto JSON"
+        return datos, None
+
+    def do_POST(self):
+        if not self._autorizado():
+            self._descartar_cuerpo()
+            self._salir(
+                401, {"code": "no_autorizado", "message": "token/host inválido"}
+            )
+            return
+        ruta = self.path.split("?", 1)[0]
+        if ruta == "/reconectar":
+            self._descartar_cuerpo()
+            ok, payload = _reconectar()
+            if ok:
+                self._salir(200, {"ok": True, "result": payload})
+            else:
+                self._salir(
+                    503,
+                    {
+                        "code": payload.get("code", "error"),
+                        "message": _sanitizar(payload.get("message")),
+                    },
+                )
+            return
+        metodo = POST_METODOS.get(ruta)
+        if metodo is None:
+            self._descartar_cuerpo()
+            self._salir(
+                405, {"code": "metodo_no_permitido", "message": "POST no permitido"}
+            )
+            return
+        datos, error = self._cuerpo()
+        if error:
+            # Con Content-Length inválido no podemos drenar seguro: cortamos
+            # el keep-alive para que los bytes sobrantes no sean otra request.
+            self.close_connection = True
+            self._salir(400, {"code": "cuerpo_invalido", "message": error})
+            return
+        if ruta == "/opciones" and datos is None:
+            self._salir(
+                400,
+                {"code": "cuerpo_invalido", "message": "falta el objeto de opciones"},
+            )
+            return
+        ok, payload = _llamworker(metodo, datos or None)
+        if ok:
+            self._salir(200, {"ok": True, "result": payload})
+        else:
+            self._salir(
+                _estado_error(payload),
+                {
+                    "code": payload.get("code", "error"),
+                    "message": _sanitizar(payload.get("message")),
+                },
+            )
+
+    def _descartar_cuerpo(self):
+        try:
+            largo = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < largo <= LIMITE_BODY:
+            self.rfile.read(largo)
+
+    def _no_permitido(self):
+        self._salir(
+            405,
+            {
+                "code": "metodo_no_permitido",
+                "message": "sólo GET y POST /opciones|/generar",
+            },
+        )
+
+    do_PUT = _no_permitido
+    do_DELETE = _no_permitido
+    do_PATCH = _no_permitido
+    do_HEAD = _no_permitido
+    do_OPTIONS = _no_permitido
+    do_TRACE = _no_permitido
+
+    def log_message(self, formato, *args):
+        # Sin datos de config ni tokens en logs.
+        sys.stderr.write("[bridge] %s\n" % (formato % args))
+
+
+def main():
+    global PORT
+    servidor = ThreadingHTTPServer((HOST, PORT), Manejador)
+    servidor.daemon_threads = True
+    # Con BRIDGE_PORT=0 el SO elige el puerto; la validación de Host debe usar
+    # el real, no el 0 que teníamos al importar el módulo.
+    PORT = servidor.server_port
+    print(f"PORT {PORT}", flush=True)
+    try:
+        servidor.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        servidor.server_close()
+        if _worker is not None and _worker.poll() is None:
+            _worker.terminate()
+            try:
+                _worker.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                _worker.kill()
+
+
+if __name__ == "__main__":
+    main()

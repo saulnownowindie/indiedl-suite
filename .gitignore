@@ -33,6 +33,12 @@ cache/
 
 # Salidas generadas
 *.srt
+*.token
+subs/spike-tauri/runtime/
+subs/spike-tauri/tests/fixtures/config_generacion.json
+subs/tauri-app/runtime/
+subs/tauri-app/tests/fixtures/config_generacion.json
+subs/*/src-tauri/target/
 LANZAMIENTOS_*.docx
 musosoup_deps.ok
 *.parakeet-onnx/

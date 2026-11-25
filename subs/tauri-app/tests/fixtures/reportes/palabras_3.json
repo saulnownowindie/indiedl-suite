@@ -1,0 +1,10 @@
+{
+  "familia": "palabras_3",
+  "sha_worker": "51e01c3cb64cd51f3b34dc5996de51671e043669d7677a523bdfe6142d5488c4",
+  "sha_python": "51e01c3cb64cd51f3b34dc5996de51671e043669d7677a523bdfe6142d5488c4",
+  "bytes_worker": 1429,
+  "bytes_python": 1429,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

@@ -1,0 +1,151 @@
+# 002 — Tauri como app por defecto de subtitulación
+
+## Estado
+
+Abierto. Decisión pendiente. **No se activa el cambio sin aprobación explícita.**
+
+Hoy Tauri es un **canal paralelo opt-in**. La app por defecto sigue siendo la Tk instalada:
+
+```ini
+# ~/.local/share/applications/indiesub.desktop
+Exec="/home/saulgoodman/.local/share/Subs-Now/venv/bin/python" "/home/saulgoodman/.local/share/Subs-Now/subtitulos.py"
+```
+
+También sigue Tk `~/.local/bin/subs-now`. Cualquier «default» debe definir alcance: ¿sólo `.desktop`, también CLI, o ambos?
+
+## Contexto
+
+La fase 3 de la migración (ver `docs/adr/001-subtitulacion-palabras-y-calibracion.md`, anexo «fase 3 — canal paralelo») decidió mantener Tauri como paralelo: promover el spike in-place no era reversible y empaquetar el motor Python costaría ~8,9 GB (venv + modelos). La copia de producción quedó en `~/indiedl-suite/subs/tauri-app/`, con rutas XDG propias, recursos empaquetados y arranque tolerante a fallos.
+
+Desde entonces se cerraron las verificaciones técnicas: paridad byte-a-byte del SRT contra el motor Python, 14 tests, compilación, bundles y un E2E contra Resolve real. La UI fue aprobada por revisión ciega #9.
+
+El bloqueo para promoverla **no es técnico sino funcional y de negocio**:
+
+1. El generador tiene un guardián que sólo autoriza `Subs Now Spike Prueba` / `Spike Test`. Con `alertas octubre 2026` / `mac copy` responde `503`. Si se cambiara el launcher hoy, la app por defecto no podría generar en el proyecto real.
+2. La config real no se escribe (correcto) pero **se ignora**: tiene ~38 claves (SRT real, guion, `rango=full`, `usar_parakeet=false`, traducción, forced alignment, diccionario, reemplazos). En Tauri esas opciones están visibles pero deshabilitadas o con defaults distintos.
+3. Los bundles son de **debug** y están sin versionar; el rollback vive en `/tmp` (tmpfs, se pierde al reiniciar).
+
+## Decisión propuesta
+
+**Recomendación: NO activar Tauri como default hoy.** Mantener `indiesub.desktop` → Tk y publicar Tauri como segundo launcher opt-in. Activar recién cuando estén verdes el gate de uso real y los criterios C1–C8.
+
+El gate de uso real, sin relajar los inmutables de seguridad, es:
+
+1. Habilitar generación en proyecto real manteniendo `solo_srt=True`, `plantilla=None`, SRT dentro del XDG de la app, sin traducción ni forced alignment, sin guardar `subtitulos_config.json`, sin importar el SRT al Media Pool y sin agregar clips a la timeline.
+2. Repetir la comparación byte-a-byte del SRT generado en proyecto real contra el motor Python directo, en el corpus real, con `diff = 0`.
+3. Verificar arranque desde el `.desktop` real (no `tauri dev`), con binario instalado y bridge levantado, confirmando sha256 y stat de la config real.
+4. Recién entonces reemplazar `Exec`, con backup y rollback ensayado.
+
+Promover antes sería cambiar la herramienta diaria por una que no hace el trabajo diario.
+
+## Evidencia verificada (2026-11-25)
+
+| Verificación | Resultado |
+| --- | --- |
+| Paridad en `subs/spike-tauri/tests/harness_paridad.py` | 12/12 familias, sha256 idéntico |
+| Paridad en `subs/tauri-app/tests/harness_paridad.py` | 12/12 familias |
+| Tests en `subs/tauri-app/tests/` | 14/14 (`test_gates` 2, `test_opciones` 8, `test_sanitizacion` 4) |
+| `py_compile` de `backend_worker.py` y `bridge.py` | OK |
+| `node --check ui/app.js` | OK |
+| `cargo check` / `tauri build --debug` | OK |
+| Bundles | `deb/…_0.1.0_amd64.deb` 56.812.918 B (18:13), `appimage/…_0.1.0_amd64.AppImage` 160.070.136 B (18:14), ejecutable |
+| E2E `/tmp/opencode/probar_generacion_tauri_app.py` | TODO OK; guardián `503` en proyecto real; job `listo` 100 % en proyecto de prueba |
+| SRT generado en E2E | 3438 bytes en `state/salida/generado_prueba.srt` |
+| Timeline de prueba / `~/Documents` | Intactos; sin llamadas de timeline en el log |
+| Negativos del bridge | 401 token/host, 405 método, 404 path, 400 payload inválido |
+| Config real `~/.local/share/Subs-Now/subtitulos_config.json` | sha256 `6897d6bf30cf3ba8301eb989cbfd66c96c25dfbdcf323c46eaf93684af5646f4`; 1163 bytes; mtime `2026-11-25 16:38:16 -0300` (medido el 25/11) |
+| Rollback del spike | Original `/tmp/opencode/rollback/spike-tauri-20261125-174033` (3,1 GB, tmpfs) y copia persistente `~/indiedl-suite/subs/.rollback-tauri-20261125-174033` (3,1 GB, verificada el 25/11; sin tokens) |
+| Backups preventivos | `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`, sufijo `.bak-20261125-182119`; originales intactos, config con sha256 `6897d6bf…f4` y stat `1795635496 1163` |
+| Revisión ciega de la UI | Aprobada (#9) |
+| `.git` | Sin commits del spike; `.gitignore` modificado sin commitear; `subs/tauri-app/` y `subs/spike-tauri/` untracked |
+
+Nota de cronología: los bundles se generaron a las 18:13/18:14, después del README que daba por ejecutada la verificación sin bundle. No presentarlos como parte de esa verificación anterior.
+
+## Criterios de aceptación (medibles)
+
+| # | Criterio | Estado hoy |
+| --- | --- | --- |
+| C1 | Generar en proyecto/timeline reales, o declarar formalmente que Tauri es sólo spike | **FAIL**: guardián `503` |
+| C2 | Migrar config real a `opciones.json` (rango, motor, idioma, SRT, pistas, traducción, forced alignment, diccionario, reemplazos) o declarar esas opciones fuera de alcance | **FAIL**: sin migración; defaults distintos y opciones deshabilitadas |
+| C3 | Definir alcance del «default`: `indiesub.desktop`, `~/.local/bin/subs-now` o ambos | **FAIL**: hoy sólo se mira el `.desktop` |
+| C4 | Rollback persistente fuera de `/tmp`, con backups de desktop, CLI y config | **HECHO**: copia persistente en `/home` (3,1 GB) y backups `.bak-20261125-182119` de los 3 archivos |
+| C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **FAIL**: untracked; un `git clean -fd` lo borraría |
+| C6 | Build release e instalación reversible en user-space | **FAIL**: bundles debug; `.deb` no aplica en CachyOS (no hay `dpkg` y escribe `/usr`) |
+| C7 | Smoke test GUI en Wayland/KDE real | **FAIL**: E2E fue HTTP con XDG aislado, no WebKit real |
+| C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | Pendiente de re-ejecución en el momento del switch |
+
+Criterios de ejecución obligatoria antes de tocar el launcher:
+
+1. Sin `503` en proyecto real y con paridad `diff = 0` en corpus real.
+2. Suites en verde en `~/indiedl-suite/subs/tauri-app/`:
+
+   ```sh
+   python -m py_compile backend_worker.py bridge.py
+   node --check ui/app.js
+   (cd src-tauri && cargo check)
+   python -m unittest discover -s tests -q
+   python tests/harness_paridad.py matriz
+   ```
+
+   Esperado: 14 passed y 12/12. Si falla algo, rollback antes de seguir.
+
+3. Inmutables intactos tras el E2E real: `solo_srt=True`, `plantilla=None`, sin traducción ni forced alignment, SRT sólo en `app_local_data_dir()/salida/`, timeline sin mutaciones, `~/Documents` sin archivos nuevos.
+4. `sha256sum` y `stat -c '%Y %s'` de `subtitulos_config.json` idénticos a la tabla anterior antes y después.
+5. Launcher: `grep '^Exec=' ~/.local/share/applications/indiesub.desktop` apunta al binario decidido, que existe y es ejecutable; el bundle incluye `bridge.py` y `backend_worker.py` como recursos.
+6. Arranque desde el menú: chip sin `startup_error`, `/health` 200, bridge en `127.0.0.1` con puerto efímero.
+7. Tk sigue disponible: el `.desktop` de respaldo abre la app Tk con la misma config real.
+8. Rollback cronometrado en ≤15 min y anotado.
+
+## Pasos de activación (sólo con C1–C8 verdes y OK de Saúl)
+
+1. Paso 0 **ejecutado el 2026-11-25**: copia persistente del rollback a `/home`, sin borrar el original. Verificado: 3,1 GB en ambas rutas, mismos archivos clave y sin tokens.
+
+   ```sh
+   du -sh /tmp/opencode/rollback/spike-tauri-20261125-174033 \
+          ~/indiedl-suite/subs/.rollback-tauri-20261125-174033
+   ```
+
+2. Backups **ejecutados el 2026-11-25 18:21:19** con `cp -a`, nunca `rm`: `indiesub.desktop`, `~/.local/bin/subs-now`, `subtitulos_config.json`. Sufijo `.bak-20261125-182119`; originales intactos.
+3. Congelar código: commit + tag de `subs/tauri-app/` (requiere permiso explícito; no hacerlo en este ticket).
+4. Definir binario: build release o AppImage. No instalar el `.deb` en CachyOS. Crear primero un launcher nuevo `Subs Now · Tauri (spike).desktop` sin tocar `indiesub.desktop`; `update-desktop-database ~/.local/share/applications`.
+5. Smoke test Wayland/KDE real: abrir, ver chip de health, editar una opción, cerrar/reabrir, confirmar persistencia en `opciones.json` y sha256 real idéntico.
+6. Sólo con OK de Saúl: `mv -n indiesub.desktop indiesub.desktop.bak-…`, dejar el nuevo como `indiesub.desktop`, alinear `~/.local/bin/subs-now`, re-verificar hash y arranque.
+7. Anotar binario usado, fecha/hora, hash/stat antes-después, resultado del E2E y tiempo invertido.
+
+## Rollback (objetivo ≤15 min)
+
+1. Swap rápido, <30 s: restaurar los 3 `.bak` con `mv -n`, `update-desktop-database`, `pkill -f subs-now-spike`, validar hash `6897d6bf…f4`.
+2. Rollback de código, 1–3 min: `cp -a ~/indiedl-suite/subs/.rollback-tauri-… ~/indiedl-suite/subs/tauri-app`. Si se perdió, rebuild debug desde cero: 10–20 min.
+3. No restaurar `bridge.token.spike.old`: el token se regenera en memoria en cada arranque.
+4. Verificación post-rollback: hash de config, `cat indiesub.desktop`, abrir Tk, 14 tests.
+
+## Riesgos
+
+| Riesgo | Impacto | Mitigación |
+| --- | --- | --- |
+| Promover con guardián only-test | La app default no genera en proyectos reales | Gate C1 antes del switch; verificar `503` y paridad real |
+| Config real ignorada | Cambian silenciosamente rango, motor, idioma, SRT y pistas; desaparecen traducción/forced alignment/diccionario | C2 o declarar spike; mantener Tk accesible |
+| Rollback en tmpfs | Desaparece al reiniciar | Copiar a `/home` como paso 0 |
+| Código sin versionar | `git clean -fd` borra la app | Commit + tag con permiso |
+| Bundle debug / `.deb` | Fallo de arranque o instalación en `/usr` | Release o AppImage; verificar `resource_dir()` y `/health` |
+| WebKit en Wayland/KDE sin probar | Ventana en blanco o inputs rotos | Smoke test real C7 |
+| Sin fallback a Tk | Si falta el venv, `elegir_python()` usa `python3` y muestra chip de error; no cae a Tk | Decidir fallback explícito o fail-visible documentado |
+| Entrada duplicada | `.desktop` y `~/.local/bin/subs-now` apuntan a cosas distintas | Definir alcance C3 |
+| Token/paths al WebView | Exposición del bridge local | `_salir()` sanitiza payload; negativos 401/405/404/400 ya verificados |
+
+## Fuera de alcance
+
+- Autostart de Ofertas: `~/indie-now-lead-finder/desktop/start.sh:21` redirige a `/tmp/opencode/tauri-app.log`. **Por verificar**: no se confirmó que esté roto; no mezclar su revisión con esta promoción.
+- No se toca `.git/`, no se commitea y no se publica nada sin aprobación explícita.
+
+## Falta
+
+1. Abrir la compuerta de generación en proyecto real con los inmutables actuales y medir paridad byte-a-byte en corpus real (`diff = 0`). Es el bloqueo principal.
+2. Decir si la config real se migra a `opciones.json` o si esas opciones quedan formalmente fuera de alcance.
+3. Decir si «default» significa `.desktop`, CLI o ambos.
+4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.
+5. Autorizar commit + tag para versionar `subs/tauri-app/`.
+6. Elegir artefacto: release/AppImage vs. binario debug actual, y decidir nombre/icono/`StartupWMClass` del launcher.
+7. Ensayar y cronometrar el rollback antes del primer cambio de `Exec`.
+8. Probar GUI real en Wayland/KDE, incluido `POST /reconectar` cuando Resolve se abre después de la app.
+9. Aceptar o resolver que no hay cancelación real del job: al cerrar la app muere el worker y se pierde el trabajo en curso.

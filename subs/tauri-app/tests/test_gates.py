@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Compuertas de aislamiento de la app Tauri: XDG propio, nunca config real."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+PY = Path.home() / ".local/share/Subs-Now/venv/bin/python"
+CONFIG_REAL = Path.home() / ".local/share/Subs-Now/subtitulos_config.json"
+
+
+class GatesTests(unittest.TestCase):
+    def test_aislamiento_xdg_y_opciones_persistentes(self):
+        hash_antes = hashlib.sha256(CONFIG_REAL.read_bytes()).hexdigest()
+        with tempfile.TemporaryDirectory(prefix="subs-tauri-xdg-") as temporal:
+            base = Path(temporal)
+            dirs = {
+                "CONFIG": base / "config",
+                "STATE": base / "state",
+                "CACHE": base / "cache",
+                "RUNTIME": base / "runtime",
+                "LOCK": base / "lock",
+                "SALIDA": base / "state/salida",
+            }
+            entorno = os.environ.copy()
+            entorno["BRIDGE_PORT"] = "0"
+            for nombre, ruta in dirs.items():
+                entorno[f"SUBS_SPIKE_{nombre}_DIR"] = str(ruta)
+            token = secrets.token_hex(16)
+            proc = subprocess.Popen(
+                [str(PY), str(APP / "bridge.py")],
+                cwd=APP,
+                env=entorno,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            try:
+                proc.stdin.write(token + "\n")
+                proc.stdin.flush()
+                puerto = int(proc.stdout.readline().split()[1])
+                base_url = f"http://127.0.0.1:{puerto}"
+
+                def pedir(metodo, ruta, datos=None):
+                    cuerpo = json.dumps(datos).encode() if datos is not None else None
+                    cabeceras = {
+                        "Host": f"127.0.0.1:{puerto}",
+                        "X-Subs-Token": token,
+                    }
+                    req = urllib.request.Request(
+                        base_url + ruta, data=cuerpo, headers=cabeceras, method=metodo
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=15) as resp:
+                            return resp.status, json.loads(resp.read().decode())
+                    except urllib.error.HTTPError as e:
+                        return e.code, json.loads(e.read().decode())
+
+                for _ in range(60):
+                    estado, cuerpo = pedir("GET", "/health")
+                    if estado == 200 and cuerpo.get("worker") == "up":
+                        break
+                    time.sleep(0.25)
+                else:
+                    self.fail("el worker nunca levantó")
+
+                estado, cuerpo = pedir("POST", "/opciones", {"palabras_por_cue": 4})
+                self.assertEqual(estado, 200, cuerpo)
+                self.assertEqual(cuerpo["result"]["palabras_por_cue"], 4)
+
+                guardado = dirs["CONFIG"] / "opciones.json"
+                self.assertTrue(guardado.is_file())
+                datos = json.loads(guardado.read_text(encoding="utf-8"))
+                self.assertEqual(datos["version"], 1)
+                self.assertEqual(datos["opciones"]["palabras_por_cue"], 4)
+                self.assertNotIn("srt", datos["opciones"])
+                self.assertTrue(dirs["RUNTIME"].is_dir())
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                for canal in (proc.stdin, proc.stdout):
+                    if canal is not None and not canal.closed:
+                        canal.close()
+
+        self.assertEqual(
+            hashlib.sha256(CONFIG_REAL.read_bytes()).hexdigest(), hash_antes
+        )
+
+    def test_fuentes_no_hardcodean_rutas_reales(self):
+        main = (APP / "src-tauri/src/main.rs").read_text(encoding="utf-8")
+        for marcador in (
+            "app_config_dir",
+            "app_local_data_dir",
+            "app_cache_dir",
+            "runtime_dir",
+            "resource_dir",
+            "SUBS_SPIKE_PYTHON",
+            "WAYLAND_DISPLAY",
+        ):
+            self.assertIn(marcador, main)
+        conf = json.loads(
+            (APP / "src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+        )
+        recursos = conf["bundle"].get("resources", [])
+        self.assertIn("../bridge.py", recursos)
+        self.assertIn("../backend_worker.py", recursos)
+
+
+if __name__ == "__main__":
+    unittest.main()

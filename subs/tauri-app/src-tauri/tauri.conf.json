@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Subs Now · Spike",
+  "version": "0.1.0",
+  "identifier": "com.indienow.subsnow.spike",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Subs Now · Spike",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1200,
+        "minHeight": 720,
+        "center": true,
+        "resizable": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "resources": ["../bridge.py", "../backend_worker.py"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "shortDescription": "Spike de Subs-Now con Tauri y Rust",
+    "longDescription": "Carcasa de escritorio que consume el motor Python de Subs-Now como sidecar local de solo lectura."
+  }
+}
