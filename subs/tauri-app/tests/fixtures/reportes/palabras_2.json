@@ -1,9 +1,9 @@
 {
   "familia": "palabras_2",
-  "sha_worker": "70a8c9cd270083112576fbbfd08b0b10819d871bc654196ef18981b7041964bc",
-  "sha_python": "70a8c9cd270083112576fbbfd08b0b10819d871bc654196ef18981b7041964bc",
-  "bytes_worker": 1921,
-  "bytes_python": 1921,
+  "sha_worker": "4079ced08e64f227e9e1bc808f43dc99809ac10ba63175172e114b3c5ffa1506",
+  "sha_python": "4079ced08e64f227e9e1bc808f43dc99809ac10ba63175172e114b3c5ffa1506",
+  "bytes_worker": 7232,
+  "bytes_python": 7232,
   "byte_a_byte": true,
   "primer_diff": null,
   "diff": ""

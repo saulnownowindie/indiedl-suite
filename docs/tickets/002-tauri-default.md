@@ -78,7 +78,7 @@ Nota de cronología: los bundles se generaron a las 18:13/18:14, después del RE
 | C5 | Código versionado (commit + tag de `subs/tauri-app/`) | **HECHO**: commits `4668a24` / `0d4de34`, tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125` |
 | C6 | Build release e instalación reversible en user-space | **PARCIAL**: AppImage release confirmado, C7 PASS y launcher opt-in creado/validado; sigue sin instalarse como app por defecto. `.deb` descartado en CachyOS |
 | C7 | Smoke test GUI en Wayland/KDE real | **PASS (con X11/Xvfb)**: la UI real se ve correcta en ventana 1280×800 (`/tmp/opencode/c7_xvfb_real.png`); en Wayland el árbol ATSPI no sirve y la captura está bloqueada, pero en X11 se verifican las 3 zonas, controles y CTA. Requiere `GDK_BACKEND=x11`, `LIBGL_ALWAYS_SOFTWARE=1`, `WEBKIT_DISABLE_COMPOSITING_MODE=1` y `XDG_RUNTIME_DIR`; `xorg-server-xvfb` instalado por Saúl |
-| C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | Pendiente de re-ejecución en el momento del switch |
+| C8 | Re-corre 14 tests + 12/12 y verificar sha256 de config real tras el switch | **PASS (pre-switch)**: 23/23 tests, `py_compile`, `node --check`, `cargo check`, matriz 12/12 y `desktop-file-validate` OK; config real sha256 `084fb92c…2611`, stat `1795642524 1105`. El primer intento fue bloqueado correctamente porque Resolve estaba en `Untitled Project`; se cambió a `Subs Now Spike Prueba`/`Spike Test` y se repitió. Queda re-ejecutar **después** del switch real |
 
 Criterios de ejecución obligatoria antes de tocar el launcher:
 
@@ -151,7 +151,7 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 3. Ya no es pendiente: C3 quedó definido arriba.
 4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.
 5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
-6. Artefacto confirmado por Saúl el 2026-11-25: **AppImage release** (sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`). Launcher opt-in creado y validado en `~/.local/share/applications/subs-now-tauri-spike.desktop` con nombre, icono y `StartupWMClass=subs-now-spike` verificados. Falta decidir si se instala/copia el AppImage a una ruta estable y ejecutar C8 antes del switch.
+6. Artefacto confirmado por Saúl el 2026-11-25: **AppImage release** (sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`). Launcher opt-in creado y validado en `~/.local/share/applications/subs-now-tauri-spike.desktop` con nombre, icono y `StartupWMClass=subs-now-spike` verificados. C8 pre-switch PASÓ; falta decidir si se instala/copia el AppImage a una ruta estable y re-ejecutar C8 después del switch.
 7. Ensayar y cronometrar el rollback antes del primer cambio de `Exec`.
 8. C7 cerrado con `xvfb-run` + binario release: captura real verificada en `/tmp/opencode/c7_xvfb_real.png`. Sigue pendiente sólo probar `POST /reconectar` cuando Resolve se abre después de la app.
 9. Aceptar o resolver que no hay cancelación real del job: al cerrar la app muere el worker y se pierde el trabajo en curso.

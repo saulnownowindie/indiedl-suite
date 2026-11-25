@@ -1,9 +1,9 @@
 {
   "familia": "offset_pos",
-  "sha_worker": "6b044b4e90c91bbd4f3228fa20a6892a0b14c5982b540e1a7f368951394f70bf",
-  "sha_python": "6b044b4e90c91bbd4f3228fa20a6892a0b14c5982b540e1a7f368951394f70bf",
-  "bytes_worker": 3481,
-  "bytes_python": 3481,
+  "sha_worker": "25a1837399f989a69f1c586dd1048c10af36f26d3a246ddb7671af761f4e8e6d",
+  "sha_python": "25a1837399f989a69f1c586dd1048c10af36f26d3a246ddb7671af761f4e8e6d",
+  "bytes_worker": 13209,
+  "bytes_python": 13209,
   "byte_a_byte": true,
   "primer_diff": null,
   "diff": ""

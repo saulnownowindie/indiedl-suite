@@ -1,9 +1,9 @@
 {
   "familia": "dur_min_12",
-  "sha_worker": "65ce3b456199457aa0111a2e30b2b8dcea61116ac33269d94b8115f4021919eb",
-  "sha_python": "65ce3b456199457aa0111a2e30b2b8dcea61116ac33269d94b8115f4021919eb",
-  "bytes_worker": 3438,
-  "bytes_python": 3438,
+  "sha_worker": "93eaac8491a95c6e33f0194e1520a8ec61763fddf71b57d641c70b1537193647",
+  "sha_python": "93eaac8491a95c6e33f0194e1520a8ec61763fddf71b57d641c70b1537193647",
+  "bytes_worker": 13028,
+  "bytes_python": 13028,
   "byte_a_byte": true,
   "primer_diff": null,
   "diff": ""

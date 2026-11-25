@@ -1,9 +1,9 @@
 {
   "familia": "deriva_neg",
-  "sha_worker": "f3bc4c0777dc5431005bd7309a1265cc0ca727e0f3ac5c52c477156afe03263c",
-  "sha_python": "f3bc4c0777dc5431005bd7309a1265cc0ca727e0f3ac5c52c477156afe03263c",
-  "bytes_worker": 3437,
-  "bytes_python": 3437,
+  "sha_worker": "28f9f80c2f9ba2a29a5cf5806a8bfa33fb213fdf227760a0e624fad8e09b7857",
+  "sha_python": "28f9f80c2f9ba2a29a5cf5806a8bfa33fb213fdf227760a0e624fad8e09b7857",
+  "bytes_worker": 13260,
+  "bytes_python": 13260,
   "byte_a_byte": true,
   "primer_diff": null,
   "diff": ""
