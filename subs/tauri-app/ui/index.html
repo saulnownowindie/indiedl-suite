@@ -124,8 +124,15 @@
           <section class="bloque" aria-labelledby="titulo-salida">
             <h3 id="titulo-salida">Salida</h3>
             <div id="salida-modo" class="nota" role="note">
-              <strong>SRT aislado.</strong>
+              <strong>SRT aislado (y TXT opcional).</strong>
               <p class="aux">Se escribe en la carpeta de salida de la app. No se importa en la timeline ni se guarda la configuración real.</p>
+              <div class="interruptores">
+                <label class="opcion interruptor">
+                  <span>Extraer también la transcripción TXT</span>
+                  <input id="cfg-txt" data-clave="txt" type="checkbox" />
+                </label>
+                <p class="aux">El TXT se llama <span class="mono">&lt;base&gt;_transcripcion.txt</span> y queda junto al SRT. Esta elección se olvida al cerrar la app.</p>
+              </div>
             </div>
             <div class="acciones-secundarias">
               <button class="secondary" id="btn-revision">Aplicar cambios</button>
@@ -153,7 +160,7 @@
           <div class="medidor" id="medidor" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="barra" id="barra"></span></div>
           <p class="aux error" id="error-generar" role="alert" hidden></p>
           <p class="aux" id="resultado-generar" role="status" hidden></p>
-          <button class="primary ancho" id="btn-generar">Generar SRT</button>
+          <button class="primary ancho" id="btn-generar">Generar salida</button>
           <button class="secondary ancho" id="btn-cancelar" disabled>Cancelar generación</button>
         </div>
       </aside>

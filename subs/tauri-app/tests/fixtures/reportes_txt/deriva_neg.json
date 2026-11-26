@@ -1,0 +1,11 @@
+{
+  "familia": "deriva_neg",
+  "salida": "txt",
+  "sha_worker": "b04a9b483250d2f7d73104b9fde27032f7fd8e52a246aef9b13f43303ace4e3c",
+  "sha_python": "b04a9b483250d2f7d73104b9fde27032f7fd8e52a246aef9b13f43303ace4e3c",
+  "bytes_worker": 3410,
+  "bytes_python": 3410,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

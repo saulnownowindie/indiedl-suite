@@ -30,7 +30,12 @@ class MotorLento:
         return (bw.PROYECTO_PRUEBA, bw.TIMELINE_PRUEBA)
 
     def generar(self, cfg, progreso):
-        Path(cfg["srt"]).write_text("SRT parcial", encoding="utf-8")
+        destino = Path(cfg["srt"])
+        destino.write_text("SRT parcial", encoding="utf-8")
+        if cfg.get("txt"):
+            destino.parent.joinpath(f"{destino.stem}_transcripcion.txt").write_text(
+                "TXT parcial", encoding="utf-8"
+            )
         self.inicio.set()
         while not self.salir.wait(0.01):
             if self._cancelar_procesos.is_set():
@@ -71,7 +76,9 @@ class CancelacionTests(unittest.TestCase):
         bw._hilo_generacion = None
         bw._C1_ENTRADAS = [bw.FIXTURE]
         self.destino = bw.SALIDA_DIR / "generado_prueba.srt"
+        self.destino_txt = bw.SALIDA_DIR / "generado_prueba_transcripcion.txt"
         self.destino.unlink(missing_ok=True)
+        self.destino_txt.unlink(missing_ok=True)
 
     def tearDown(self):
         bw._cancelar_job.clear()
@@ -81,6 +88,7 @@ class CancelacionTests(unittest.TestCase):
         bw._C1_ENTRADAS = self._entradas
         bw._hilo_generacion = self._hilo
         self.destino.unlink(missing_ok=True)
+        self.destino_txt.unlink(missing_ok=True)
 
     def _iniciar(self, motor):
         bw.motor = motor
@@ -124,6 +132,20 @@ class CancelacionTests(unittest.TestCase):
         estado = bw.backend.generar_estado()
         self.assertEqual(estado["error"], "")
         self.assertNotIn("/home", estado["mensaje"])
+
+    def test_cancelar_tambien_borra_el_txt_parcial(self):
+        anterior = bw._cfg_spike.get("txt")
+        self.addCleanup(bw._cfg_spike.__setitem__, "txt", anterior)
+        bw._cfg_spike["txt"] = True
+        self.destino_txt.write_text("TXT previo", encoding="utf-8")
+        motor = MotorLento()
+        self._iniciar(motor)
+        self.assertTrue(motor.inicio.wait(3))
+        self.assertTrue(self.destino_txt.exists())
+        bw.backend.generar_cancelar()
+        self.assertEqual(self._esperar_estado("cancelado"), "cancelado")
+        self.assertFalse(self.destino.exists())
+        self.assertFalse(self.destino_txt.exists(), "el TXT parcial no debe guardarse")
 
     def test_job_nuevo_tras_cancel_no_queda_envenenado(self):
         lento = MotorLento()

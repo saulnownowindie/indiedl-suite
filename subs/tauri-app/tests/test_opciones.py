@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -55,6 +56,19 @@ class OpcionesTests(unittest.TestCase):
     def test_clave_no_permitida(self):
         with self.assertRaises(ValueError):
             bw.backend.opciones_actualizar({"srt": "/etc/passwd"})
+
+    def test_txt_es_opcion_efimera_y_se_valida(self):
+        anterior = bw._cfg_spike.get("txt")
+        self.addCleanup(bw._cfg_spike.__setitem__, "txt", anterior)
+        resultado = bw.backend.opciones_actualizar({"txt": "si"})
+        self.assertTrue(resultado["txt"])
+        self.assertTrue(bw.backend._cfg_generacion()["txt"])
+        # Nunca se persiste: la config real tiene txt=true y no debe heredarse.
+        if bw.OPCIONES_FILE.is_file():
+            guardado = json.loads(bw.OPCIONES_FILE.read_text(encoding="utf-8"))
+            self.assertNotIn("txt", guardado["opciones"])
+        falso = bw.backend.opciones_actualizar({"txt": "/etc/passwd"})
+        self.assertFalse(falso["txt"])
 
     def test_inmutables_de_generacion(self):
         bw.backend.opciones_actualizar(

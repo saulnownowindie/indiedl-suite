@@ -1,0 +1,11 @@
+{
+  "familia": "palabras_2",
+  "salida": "txt",
+  "sha_worker": "fff3fe0df50eec0166e5620619f5086b5541501dacbd8302326e36a75fb75557",
+  "sha_python": "fff3fe0df50eec0166e5620619f5086b5541501dacbd8302326e36a75fb75557",
+  "bytes_worker": 3364,
+  "bytes_python": 3364,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

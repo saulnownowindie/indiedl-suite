@@ -1,0 +1,11 @@
+{
+  "familia": "offset_pos",
+  "salida": "txt",
+  "sha_worker": "ed03430c122ff252c497fbd395d9a9f10afec7b2f6ce2391fbfd13553a7296e4",
+  "sha_python": "ed03430c122ff252c497fbd395d9a9f10afec7b2f6ce2391fbfd13553a7296e4",
+  "bytes_worker": 3390,
+  "bytes_python": 3390,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

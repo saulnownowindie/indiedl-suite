@@ -29,7 +29,7 @@ const CLAVES_INFORME = [
   "offset_whisper_s", "deriva_whisper_s", "write_on_pct", "intercalado_activo",
   "intercalado_delim", "intercalado_font_a", "intercalado_style_a", "intercalado_size_a",
   "intercalado_font_b", "intercalado_style_b", "intercalado_size_b",
-  "rango", "plantilla", "plantilla_maquina_escribir", "pistas",
+  "rango", "plantilla", "plantilla_maquina_escribir", "pistas", "txt",
 ];
 const cfgPublico = (cfg) => Object.fromEntries(
   CLAVES_INFORME.filter((clave) => cfg && Object.hasOwn(cfg, clave)).map((clave) => [clave, cfg[clave]])
@@ -101,6 +101,7 @@ function pintarConfig(cfg) {
   $("cfg-cuantizar_frames").checked = valorLogico(cfg.cuantizar_frames);
   $("cfg-corregir_gramatica").checked = valorLogico(cfg.corregir_gramatica);
   $("cfg-intercalado_activo").checked = valorLogico(cfg.intercalado_activo);
+  $("cfg-txt").checked = valorLogico(cfg.txt);
   $("cfg-intercalado_delim").value = texto(cfg.intercalado_delim, "*");
   for (const clave of [
     "intercalado_font_a", "intercalado_style_a", "intercalado_size_a",
@@ -309,6 +310,7 @@ document.querySelectorAll("[data-rango]").forEach((boton) => {
 const INTERVALO_POLL = 600;
 const LIMITE_POLL = 180000;
 let temporizadorGenerar = null;
+let jobConTxt = false;
 
 function pintarBotones(estadoJob) {
   const ocupado = estadoJob === "corriendo" || estadoJob === "cancelando";
@@ -359,7 +361,9 @@ async function sondearGenerar(inicioMs) {
     const estadoJob = mostrarProgreso(datos);
     if (estadoJob === "listo") {
       limpiarPoll();
-      $("resultado-generar").textContent = "SRT generado en la sesión aislada.";
+      $("resultado-generar").textContent = jobConTxt
+        ? "SRT y transcripción TXT generados en la sesión aislada."
+        : "SRT generado en la sesión aislada.";
       $("resultado-generar").hidden = false;
       return;
     }
@@ -390,6 +394,7 @@ $("btn-generar").addEventListener("click", async () => {
   $("btn-generar").disabled = true;
   try {
     const inicio = await invocar("generar");
+    jobConTxt = Boolean(inicio?.txt);
     if (inicio?.ya_corriendo) {
       $("progreso-texto").textContent = `Ya hay un job en curso (${inicio.job}).`;
     } else {

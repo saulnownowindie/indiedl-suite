@@ -16,7 +16,8 @@ El canal de protocolo es un fd duplicado (PROTO_OUT): los prints del motor van
 a stderr desde el inicio para que nunca se mezclen con el JSON.
 
 NO expone guardar/correr/exportar/comparar/cancelar. La generación es un job
-asíncrono que sólo escribe el SRT en runtime/, sin tocar la timeline (solo_srt).
+asíncrono que escribe el SRT (y, si se pide, su TXT) en el directorio
+aislado, sin tocar la timeline (solo_srt).
 """
 
 from __future__ import annotations
@@ -300,7 +301,11 @@ OPCIONES_PERMITIDAS = {
     "rango": lambda v: (
         "inout" if str(v or "").strip().lower() in {"inout", "in-out"} else "todo"
     ),
+    # Escritura adicional, pero dentro del directorio aislado: se acepta desde
+    # la UI y se olvida al cerrar (nunca se persiste ni se hereda).
+    "txt": _booleano,
 }
+OPCIONES_EFIMERAS = {"txt"}
 # Proyección pública: NUNCA se devuelve el dict completo (contiene paths del
 # usuario en `diccionario_srt_dirs`, `srt`, `guion`, etc.).
 CLAVES_PUBLICAS = set(OPCIONES_PERMITIDAS) | {
@@ -334,7 +339,15 @@ def _guardar_opciones():
         temporal = OPCIONES_FILE.with_name(OPCIONES_FILE.name + ".tmp")
         temporal.write_text(
             json.dumps(
-                {"version": 1, "opciones": _publicas()},
+                {
+                    "version": 1,
+                    # Las opciones efímeras (txt) se olvidan al cerrar.
+                    "opciones": {
+                        k: v
+                        for k, v in _publicas().items()
+                        if k not in OPCIONES_EFIMERAS
+                    },
+                },
                 ensure_ascii=False,
                 indent=2,
             ),
@@ -348,13 +361,18 @@ def _guardar_opciones():
 # Las opciones persistidas se aplican DESPUÉS de los defaults y antes de exponer
 # el worker. Nunca pueden introducir claves fuera de la proyección pública.
 for _clave, _valor in _cargar_opciones_guardadas().items():
-    if _clave in OPCIONES_PERMITIDAS:
+    if _clave in OPCIONES_PERMITIDAS and _clave not in OPCIONES_EFIMERAS:
         try:
             _cfg_spike[_clave] = OPCIONES_PERMITIDAS[_clave](_valor)
         except (ValueError, TypeError):
             pass
     elif _clave in {"plantilla", "plantilla_maquina_escribir", "pistas"}:
         _cfg_spike[_clave] = _valor
+
+# La config real del usuario tiene `txt: true`. El spike arranca SIEMPRE con
+# el TXT apagado, incluso si una versión anterior dejó la clave persistida.
+for _clave in OPCIONES_EFIMERAS:
+    _cfg_spike[_clave] = False
 
 
 class ReadOnlyBackend:
@@ -515,7 +533,6 @@ class ReadOnlyBackend:
                 "guion": "",
                 "srt": str(SALIDA_DIR / entrada.salida),
                 "subs": True,
-                "txt": False,
                 "comparar": False,
                 # Con solo_srt=True, `generar()` regresa antes de importar el
                 # SRT en Resolve: ni AddTrack ni AppendToTimeline.
@@ -537,6 +554,9 @@ class ReadOnlyBackend:
                 "estilo_trad": "palabras",
             }
         )
+        # `txt` NO es inmutable: llega validado desde la UI, nunca desde la
+        # config real ni desde opciones.json. La ruta se deriva de cfg["srt"].
+        cfg["txt"] = bool(cfg.get("txt", False))
         return cfg
 
     def _verificar_proyecto_permitido(self):
@@ -587,7 +607,7 @@ def _snapshot_durante_generacion():
     return _trabajo.get("snapshot")
 
 
-def _ejecutar_generacion(ident, cfg, entrada_id):
+def _ejecutar_generacion(ident, cfg, entrada_id, con_txt=False):
     def progreso(pct, mensaje=""):
         # Acelerador: si el usuario ya pidió cancelar, no seguimos avanzando.
         if _cancelar_job.is_set():
@@ -599,9 +619,15 @@ def _ejecutar_generacion(ident, cfg, entrada_id):
 
     destino = Path(cfg["srt"])
     existia = destino.exists()
+    # El motor deriva el TXT del SRT: <base>_transcripcion.txt, dentro de
+    # SALIDA_DIR. Nunca aceptamos una ruta libre desde la UI.
+    destino_txt = destino.parent / f"{destino.stem}_transcripcion.txt"
     try:
         # Preflight: si el directorio aislado no permite escribir, el motor
-        # caería a ~/Documents. No llamamos a generar en ese caso.
+        # caería a ~/Documents. No llamamos a generar en ese caso. Lo hacemos
+        # también para el TXT, que se escribe ANTES que el SRT en el motor.
+        if con_txt and destino_txt.is_dir():
+            raise RuntimeError("La salida TXT quedó fuera del entorno aislado.")
         fd, temporal = tempfile.mkstemp(dir=SALIDA_DIR, prefix=".indie-c1-")
         os.close(fd)
         os.unlink(temporal)
@@ -617,9 +643,14 @@ def _ejecutar_generacion(ident, cfg, entrada_id):
                     "Generación bloqueada: el proyecto cambió durante el job."
                 )
             motor.generar(cfg, progreso)
-        # Postcondición: la salida existe y sigue dentro del XDG aislado.
+        # Postcondición: ambas salidas existen y siguen dentro del XDG aislado.
         if not destino.is_file() or destino.resolve().parent != SALIDA_DIR.resolve():
             raise RuntimeError("La salida quedó fuera del entorno aislado.")
+        if con_txt and (
+            not destino_txt.is_file()
+            or destino_txt.resolve().parent != SALIDA_DIR.resolve()
+        ):
+            raise RuntimeError("La salida TXT quedó fuera del entorno aislado.")
     except Exception as exc:
         with _trabajo_lock:
             if _trabajo.get("id") != ident:
@@ -661,6 +692,7 @@ def _ejecutar_generacion(ident, cfg, entrada_id):
                     progreso=100,
                     resultado={
                         "srt": destino.name,
+                        "txt": destino_txt.name if con_txt else None,
                         "mensaje": _trabajo.get("mensaje", ""),
                     },
                     error=None,
@@ -670,6 +702,13 @@ def _ejecutar_generacion(ident, cfg, entrada_id):
         if _cancelar_job.is_set() and not existia:
             try:
                 destino.unlink(missing_ok=True)
+            except OSError:
+                pass
+        # El motor ya movió un TXT previo a `.bak`; el output de ESTE job no
+        # debe quedar aunque existiera antes (regla de cancelación).
+        if _cancelar_job.is_set() and con_txt:
+            try:
+                destino_txt.unlink(missing_ok=True)
             except OSError:
                 pass
         _limpiar_temporales_job()
@@ -748,10 +787,18 @@ class _Generador(ReadOnlyBackend):
                 except Exception:
                     pass
             _hilo_generacion = threading.Thread(
-                target=_ejecutar_generacion, args=(ident, cfg, entrada.id), daemon=True
+                target=_ejecutar_generacion,
+                args=(ident, cfg, entrada.id, bool(cfg.get("txt", False))),
+                daemon=True,
             )
             _hilo_generacion.start()
-        return {"job": ident, "ya_corriendo": False}
+        # El WebView necesita saber si este job escribe TXT, sin leer el cfg
+        # en el momento del resultado (donde el checkbox ya pudo cambiar).
+        return {
+            "job": ident,
+            "ya_corriendo": False,
+            "txt": bool(cfg.get("txt", False)),
+        }
 
     @_sin_ruido
     def generar_cancelar(self):

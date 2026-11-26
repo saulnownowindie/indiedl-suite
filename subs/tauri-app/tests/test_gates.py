@@ -92,7 +92,6 @@ class GatesTests(unittest.TestCase):
                     "srt",
                     "guion",
                     "subs",
-                    "txt",
                     "comparar",
                     "solo_srt",
                     "traducir",
@@ -112,6 +111,32 @@ class GatesTests(unittest.TestCase):
                 self.assertEqual(estado, 200, publicas)
                 for clave in prohibidas:
                     self.assertNotIn(clave, publicas["result"], clave)
+
+                # `txt` es efímero: se puede pedir, pero no se persiste y se
+                # apaga al reiniciar el worker (la config real tiene txt=true).
+                estado, cuerpo = pedir("POST", "/opciones", {"txt": True})
+                self.assertEqual(estado, 200, cuerpo)
+                self.assertTrue(cuerpo["result"]["txt"])
+                # Releer DESPUÉS del POST: `datos` es el snapshot de antes.
+                guardado_despues = json.loads(guardado.read_text(encoding="utf-8"))
+                self.assertNotIn("txt", guardado_despues["opciones"])
+                estado, publicas = pedir("GET", "/opciones")
+                self.assertTrue(publicas["result"]["txt"])
+                estado, cuerpo = pedir("POST", "/reconectar", {})
+                self.assertEqual(estado, 200, cuerpo)
+                for _ in range(60):
+                    estado, salud = pedir("GET", "/health")
+                    if estado == 200 and salud.get("worker") == "up":
+                        break
+                    time.sleep(0.25)
+                else:
+                    self.fail("el worker no volvió tras /reconectar")
+                estado, publicas = pedir("GET", "/opciones")
+                self.assertFalse(publicas["result"]["txt"])
+                guardado_tras_reinicio = json.loads(
+                    guardado.read_text(encoding="utf-8")
+                )
+                self.assertNotIn("txt", guardado_tras_reinicio["opciones"])
 
                 # Cancelar sin job es conflicto de negocio, no fallo del worker.
                 pid_antes = pedir("GET", "/health")[1]["pid"]

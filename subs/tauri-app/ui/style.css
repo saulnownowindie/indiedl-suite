@@ -227,6 +227,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 #resultado-generar:not(:hidden) { margin-top: 2px; color: var(--texto-2); }
 [hidden] { display: none !important; }
 
+/* Objetivos táctiles: nunca por debajo de 44 px, ni en móvil. */
+button, .segmented button { height: var(--tap); min-height: var(--tap); }
+button.primary, .panel-entregar-acciones button { height: 48px; min-height: 48px; }
+
 @media (max-width: 1280px) {
   :root { --topbar-h: 52px; }
   .espacio { gap: 12px; padding: 12px; }

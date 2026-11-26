@@ -204,3 +204,20 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
   endpoints con 200. Las capacidades que faltan (traducción, forced alignment,
   diccionario, rutas y aplicación en timeline) siguen sin habilitarse y el
   default sigue siendo la app Tk.
+
+### Anexo: salida TXT opcional (2026-11-26)
+
+- Contexto: la app Tk puede escribir `<base>_transcripcion.txt` junto al SRT, y
+  la config real del usuario trae `txt=true`. Copiar ese valor a la app Tauri
+  sería peligroso: `txt` no está en el esquema versionado y heredaría una ruta
+  ajena al sandbox.
+- Decisión: `txt` es una opción **efímera** gobernada por la UI: se acepta por
+  `POST /opciones`, aparece en `GET /opciones`, nunca se escribe en
+  `opciones.json` y se fuerza a `False` al iniciar y al `/reconectar`, después
+  de todos los loaders. El motor escribe el TXT en la misma carpeta XDG que el
+  SRT; la cancelación borra ambos outputs del job (dejando los `.bak` del motor).
+- Consecuencia: 31/31 tests y 12/12 `matriz` SRT + 12/12 `matriz_txt` byte-a-byte
+  contra el motor Python. Revisión ciega #16 aprobada en 8 tamaños sin P0/P1.
+  AppImage release `2c8482b…52005f` instalado con backup y smoke real bajo Xvfb;
+  config real sha256 `084fb92c…2611` y default Tk intactos. Siguen sin habilitarse
+  traducción, forced alignment, diccionario, rutas de usuario y aplicación en timeline.

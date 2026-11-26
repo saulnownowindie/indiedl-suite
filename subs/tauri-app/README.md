@@ -71,15 +71,31 @@ abrió después de arrancar la app.
   worker PID estable, sin SRT/`.tmp`/ffmpeg residuales, `~/Documents` y timeline
   intactos, y job 2 hasta `listo`. Log: `/tmp/opencode/cancel_e2e.log`.
 
-**C2 — config real (2026-11-25):** no se migra. Quince claves quedan fijas por
-diseño: `srt`, `guion`, `subs`, `txt`, `comparar`, `solo_srt`, `traducir`,
+**C2 — config real (2026-11-25):** no se migra. Catorce claves quedan fijas por
+diseño: `srt`, `guion`, `subs`, `comparar`, `solo_srt`, `traducir`,
 `idioma_destino`, `estilo_trad`, `reemplazos`, `diccionario_dinamico`,
 `diccionario_srt_dirs`, `usar_forced_alignment`, `modelo_forced_alignment` y
-`terminos`. La config real no tiene campo `version`, así que copiarla a
-`opciones.json` sería descartado por el loader; además `rango=full` se degradaría
-a `todo` y los inmutables descartarían el resto. La UI lo indica en «Ajustes
-finos y opciones pendientes». `tests/test_gates.py` verifica que esas claves no
-aparecen ni en `opciones.json` ni en `GET /opciones`.
+`terminos`. `txt` salió de ese bloque como **opción efímera gobernada**: se
+puede activar desde «Salida», pero el worker arranca siempre con `txt=false`
+(la config real del usuario tiene `txt=true`) y la elección NO se persiste: se
+olvida al cerrar o al llamar a `/reconectar`. La ruta se deriva del SRT aislado
+(`<base>_transcripcion.txt`), nunca llega como path desde la UI. La config real
+no tiene campo `version`, así que copiarla a `opciones.json` sería descartado
+por el loader; además `rango=full` se degradaría a `todo` y los inmutables
+descartarían el resto. `tests/test_gates.py` verifica que las catorce claves no
+aparecen ni en `opciones.json` ni en `GET /opciones`, y que `txt` aparece en
+`GET /opciones` pero nunca en `opciones.json`.
+
+**Salida TXT opcional (paridad funcional):** con el checkbox activo, el motor
+escribe también `<base>_transcripcion.txt` junto al SRT, dentro del directorio
+XDG aislado. Se verifica byte-a-byte contra el motor Python puro con
+`python tests/harness_paridad.py matriz_txt` (12/12 en
+`tests/fixtures/reportes_txt/`). La postcondición cubre ambos archivos y, si se
+cancela, se borran el SRT y el TXT parciales; no se tocan los `.bak` que el
+motor rota dentro de `runtime/`. Riesgo conocido y cubierto: `_guardar_texto()`
+del motor cae a `~/Documents` si falla la escritura atómica; el preflight y la
+postcondición del worker lo detectan y marcan el job como error antes de
+reportar éxito.
 
 ## Arranque
 
@@ -109,11 +125,12 @@ La app usa `app_config_dir()/opciones.json`, `app_local_data_dir()` (logs y
 ## Verificación ya ejecutada
 
 - `cargo check` OK y `tauri build --debug --no-bundle` OK con XDG aislado.
-- 29 tests: allowlist, sanitización, paridad de opciones, cancelación y compuertas XDG (`tests/test_gates.py`).
-- Paridad byte-a-byte 12/12 en la copia de producción.
+- 31 tests: allowlist, sanitización, paridad de opciones, TXT efímero, cancelación y compuertas XDG (`tests/test_gates.py`).
+- Paridad byte-a-byte 12/12 en SRT (`matriz`) y 12/12 en TXT (`matriz_txt`).
 - Bridge: 200 en los endpoints; 401 con token/host malo; 405 en POST; 404 en path desconocido.
 - Arranque real del binario con XDG aislado: se crearon `config/`, `data/salida/`, `cache/` y `bridge-worker.log` bajo el identificador `com.indienow.subsnow.spike`.
-- Arranque real del AppImage instalado (`e4334cf9…24a75`) con Resolve abierto: `bridge.py` y `backend_worker.py` ejecutados desde `_up_/`, `bridge-startup.log` con `GET /health|/opciones|/plantillas|/timeline|/pistas → 200`, config real intacta.
+- Arranque real del AppImage instalado con Resolve abierto: `bridge.py` y `backend_worker.py` ejecutados desde `_up_/`, `bridge-startup.log` con `GET /health|/opciones|/plantillas|/timeline|/pistas → 200`, config real intacta. El artefacto instalado hoy es `2c8482b…52005f` (el fix de arranque se verificó con `e4334cf9…24a75`).
+- Revisión ciega #16 aprobada en 8 tamaños sin P0/P1; smoke real bajo Xvfb :110 con el AppImage `2c8482b…52005f` mostró la ventana «Subs Now · Subtitulación».
 - `sha256` y `stat` de la config real idénticos antes y después.
 
 ## Puerta abierta (aprobada por Saúl)

@@ -49,6 +49,9 @@ INMUTABLES = {
     "idioma_destino": "es",
     "estilo_trad": "palabras",
 }
+# `txt` es gobernado por la UI (opción efímera): la matriz base lo deja
+# apagado y la matriz TXT lo enciende; el resto de inmutables no cambia.
+INMUTABLES_TXT = {**INMUTABLES, "txt": True}
 
 HIJO = r"""
 import json, sys
@@ -96,8 +99,8 @@ def importar_worker():
     return bw
 
 
-def assert_inmutables(cfg):
-    for clave, valor in INMUTABLES.items():
+def assert_inmutables(cfg, esperado=None):
+    for clave, valor in (esperado or INMUTABLES).items():
         if cfg.get(clave) != valor:
             raise AssertionError(f"inmutable {clave}: {cfg.get(clave)!r} != {valor!r}")
 
@@ -130,13 +133,15 @@ def cmd_cfg(args):
     bw.backend.opciones_actualizar(base)
     nombre_familia = getattr(args, "opciones_familia", args.familia)
     bw.backend.opciones_actualizar(jd(FIX / "familias.json")[nombre_familia])
+    if getattr(args, "txt", False):
+        bw.backend.opciones_actualizar({"txt": True})
     if getattr(args, "allow", None):
         bw._C1_ENTRADAS = [bw.FIXTURE] + bw._parsear_c1(args.allow)
         entrada = bw._C1_ENTRADAS[-1]
         cfg = bw.backend._cfg_generacion(entrada)
     else:
         cfg = bw.backend._cfg_generacion()
-    assert_inmutables(cfg)
+    assert_inmutables(cfg, INMUTABLES_TXT if getattr(args, "txt", False) else None)
     salida = Path(args.dir) / f"{args.familia}.cfg.json"
     jw(salida, cfg)
     print(salida)
@@ -188,6 +193,8 @@ def cmd_worker(args):
             "opciones_actualizar",
             jd(FIX / "familias.json")[getattr(args, "opciones_familia", args.familia)],
         )
+        if getattr(args, "txt", False):
+            pedir("opciones_actualizar", {"txt": True})
         pedir("generar_iniciar")
         while True:
             estado = pedir("generar_estado")
@@ -202,12 +209,15 @@ def cmd_worker(args):
     destino = directorio / f"{args.familia}.worker.srt"
     origen = Path(getattr(args, "salida", None) or RSRT)
     shutil.copy2(origen, destino)
+    if getattr(args, "txt", False):
+        txt_origen = origen.parent / f"{origen.stem}_transcripcion.txt"
+        shutil.copy2(txt_origen, directorio / f"{args.familia}.worker.txt")
     print(destino)
 
 
 def cmd_python(args):
     cfg = dict(jd(args.cfg))
-    assert_inmutables(cfg)
+    assert_inmutables(cfg, INMUTABLES_TXT if getattr(args, "txt", False) else None)
     directorio = Path(args.dir)
     salida = directorio / f"{args.familia}.python.srt"
     cfg["srt"] = str(salida)
@@ -233,6 +243,9 @@ def cmd_python(args):
         cwd=str(PREFIX),
         check=True,
     )
+    if getattr(args, "txt", False):
+        txt_origen = salida.parent / f"{salida.stem}_transcripcion.txt"
+        shutil.copy2(txt_origen, directorio / f"{args.familia}.python.txt")
     print(salida)
 
 
@@ -267,6 +280,35 @@ def cmd_comparar(args):
     reportes = Path(getattr(args, "reportes", None) or FIX / "reportes")
     jw(reportes / f"{args.familia}.json", reporte)
     jw(FIX / "ultimo_reporte.json", reporte)
+    print(json.dumps(reporte, ensure_ascii=False, indent=2))
+    return 0 if reporte["byte_a_byte"] else 1
+
+
+def cmd_comparar_txt(args):
+    x = Path(args.worker).read_bytes()
+    y = Path(args.python_).read_bytes()
+    reporte = {
+        "familia": args.familia,
+        "salida": "txt",
+        "sha_worker": sha(args.worker),
+        "sha_python": sha(args.python_),
+        "bytes_worker": len(x),
+        "bytes_python": len(y),
+        "byte_a_byte": x == y,
+        "primer_diff": primer_diff(x, y),
+        "diff": "".join(
+            difflib.unified_diff(
+                x.decode("utf-8", "replace").splitlines(True),
+                y.decode("utf-8", "replace").splitlines(True),
+                fromfile="worker",
+                tofile="python",
+                n=2,
+            )
+        )[:4000],
+    }
+    reportes = FIX / "reportes_txt"
+    reportes.mkdir(parents=True, exist_ok=True)
+    jw(reportes / f"{args.familia}.json", reporte)
     print(json.dumps(reporte, ensure_ascii=False, indent=2))
     return 0 if reporte["byte_a_byte"] else 1
 
@@ -451,6 +493,34 @@ def cmd_matriz(args):
     return resultado
 
 
+def cmd_matriz_txt(args):
+    directorio = nueva_dir()
+    print(f"dir={directorio}")
+    resultado = 0
+    for familia in jd(FIX / "familias.json"):
+        print(f"--- {familia} (txt) ---", flush=True)
+        comunes = argparse.Namespace(familia=familia, dir=str(directorio), txt=True)
+        cmd_worker(comunes)
+        cmd_cfg(comunes)
+        cmd_python(
+            argparse.Namespace(
+                familia=familia,
+                dir=str(directorio),
+                cfg=str(directorio / f"{familia}.cfg.json"),
+                txt=True,
+            )
+        )
+        codigo = cmd_comparar_txt(
+            argparse.Namespace(
+                familia=familia,
+                worker=str(directorio / f"{familia}.worker.txt"),
+                python_=str(directorio / f"{familia}.python.txt"),
+            )
+        )
+        resultado = max(resultado, codigo)
+    return resultado
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -462,6 +532,7 @@ def main():
             "python",
             "comparar",
             "matriz",
+            "matriz_txt",
             "corpus",
         ],
     )
@@ -479,6 +550,7 @@ def main():
         "python": cmd_python,
         "comparar": cmd_comparar,
         "matriz": cmd_matriz,
+        "matriz_txt": cmd_matriz_txt,
         "corpus": cmd_corpus,
     }
     return acciones[args.accion](args) or 0
