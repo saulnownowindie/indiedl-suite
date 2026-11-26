@@ -159,6 +159,11 @@ class GatesTests(unittest.TestCase):
             "resource_dir",
             "SUBS_SPIKE_PYTHON",
             "WAYLAND_DISPLAY",
+            'env_remove("PYTHONHOME")',
+            'env_remove("PYTHONPATH")',
+            'env_remove("LD_LIBRARY_PATH")',
+            "bridge-startup.log",
+            "BaseDirectory::Resource",
         ):
             self.assertIn(marcador, main)
         conf = json.loads(

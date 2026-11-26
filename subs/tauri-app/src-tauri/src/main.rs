@@ -9,6 +9,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use tauri::path::BaseDirectory;
 use tauri::Manager;
 
 use commands::{
@@ -94,17 +95,39 @@ fn preparar_dirs(app: &tauri::App) -> Result<(PathBuf, PathBuf, PathBuf, PathBuf
     Ok((config, state, cache, runtime, lock, salida))
 }
 
-fn script_recurso(app: &tauri::App) -> PathBuf {
-    let recursos = app.path().resource_dir().unwrap_or_default();
-    let candidato = recursos.join("bridge.py");
-    if candidato.is_file() {
-        return candidato;
+fn script_recurso(app: &tauri::App) -> Result<PathBuf, String> {
+    let recursos = app
+        .path()
+        .resource_dir()
+        .map_err(|e| format!("sin directorio de recursos (resource_dir): {e}"))?;
+    // En el bundle, `../bridge.py` se empaqueta como `_up_/bridge.py`
+    // dentro del directorio de recursos; `resolve` aplica ese mismo mapeo.
+    let mut candidatos = Vec::new();
+    if let Ok(ruta) = app.path().resolve("../bridge.py", BaseDirectory::Resource) {
+        candidatos.push(ruta);
     }
-    // Sólo en `tauri dev`: los scripts siguen en el árbol fuente.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src-tauri dentro de tauri-app/")
-        .join("bridge.py")
+    candidatos.push(recursos.join("_up_/bridge.py"));
+    if cfg!(debug_assertions) {
+        // Sólo en `tauri dev`: los scripts también están en el árbol fuente.
+        candidatos.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .ok_or("src-tauri dentro de tauri-app/")?
+                .join("bridge.py"),
+        );
+    }
+    for candidato in candidatos {
+        if candidato.is_absolute()
+            && candidato.is_file()
+            && candidato.with_file_name("backend_worker.py").is_file()
+        {
+            return Ok(candidato);
+        }
+    }
+    Err(format!(
+        "no se encontró bridge.py empaquetado en {}",
+        recursos.display()
+    ))
 }
 
 fn arrancar_bridge(
@@ -114,7 +137,10 @@ fn arrancar_bridge(
     let (config, state, cache, runtime, lock, salida) = preparar_dirs(app)?;
     let python = elegir_python();
     let prefix = motor_prefix(&python);
-    let script = script_recurso(app);
+    let script = script_recurso(app)?;
+    let ruta_err = state.join("bridge-startup.log");
+    let archivo_err = fs::File::create(&ruta_err)
+        .map_err(|e| format!("no se pudo crear {}: {e}", ruta_err.display()))?;
 
     // BRIDGE_PORT=0: el sistema elige un puerto libre y el bridge lo imprime.
     let mut cmd = Command::new(&python);
@@ -128,9 +154,17 @@ fn arrancar_bridge(
         .env("SUBS_SPIKE_SALIDA_DIR", &salida)
         .env("SUBS_SPIKE_MOTOR_PREFIX", &prefix)
         .env("WAYLAND_DISPLAY", "")
+        // El AppRun del AppImage exporta PYTHONHOME/PYTHONPATH hacia el AppDir;
+        // heredarlos mata al venv externo antes de ejecutar bridge.py.
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONEXECUTABLE")
+        .env_remove("PYTHONSTARTUP")
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_PRELOAD")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::from(archivo_err));
     // C1 es política efímera: sólo se propaga si el lanzador la puso.
     // Nunca se lee ni se escribe desde el WebView.
     if let Ok(c1) = std::env::var("SUBS_SPIKE_C1_ALLOW") {
@@ -157,7 +191,21 @@ fn arrancar_bridge(
         == 0
     {
         let _ = child.kill();
-        return Err("el bridge cerró antes de anunciar el puerto".into());
+        let cola = fs::read_to_string(&ruta_err)
+            .unwrap_or_default()
+            .lines()
+            .rev()
+            .take(20)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(if cola.is_empty() {
+            "el bridge cerró antes de anunciar el puerto".into()
+        } else {
+            format!("el bridge cerró antes de anunciar el puerto: {cola}")
+        });
     }
     let texto = linea.trim();
     let puerto: u16 = texto

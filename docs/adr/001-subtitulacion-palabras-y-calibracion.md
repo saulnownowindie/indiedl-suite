@@ -170,3 +170,20 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
   job hasta `listo` (`/tmp/opencode/cancel_e2e.log`).
 - La config real queda con sha256 `084fb92c…2611` y ningún SRT del usuario se
   toca. El default sigue siendo Tk.
+
+### Anexo: arranque real del AppImage (2026-11-25)
+
+- Contexto: la UI mostraba «Sin Resolve» aunque Resolve estuviera abierto. El
+  `AppRun` del AppImage exporta `PYTHONHOME`/`PYTHONPATH`/`LD_LIBRARY_PATH` hacia
+  el AppDir; el venv externo moría antes de imprimir `PORT`, y además
+  `resource_dir().join("bridge.py")` no encuentra el recurso empaquetado, que
+  está en `_up_/bridge.py`.
+- Decisión: limpiar `PYTHONHOME`, `PYTHONPATH`, `PYTHONEXECUTABLE`,
+  `PYTHONSTARTUP`, `LD_LIBRARY_PATH` y `LD_PRELOAD` antes de lanzar el bridge;
+  resolverlo con `BaseDirectory::Resource`, exigir `backend_worker.py` hermano,
+  prohibir el fallback a la fuente en release y volcar el stderr a
+  `bridge-startup.log`.
+- Consecuencia: AppImage instalado `e4334cf9…24a75`, con Resolve abierto y XDG
+  aislado, ejecuta `_up_/bridge.py` y `_up_/backend_worker.py`; el log registra
+  `GET /health`, `/opciones`, `/plantillas`, `/timeline` y `/pistas` con 200.
+  29/29 tests y `cargo check` OK; config real y default Tk intactos.

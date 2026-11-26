@@ -98,17 +98,22 @@ La app usa `app_config_dir()/opciones.json`, `app_local_data_dir()` (logs y
 - Rollback del spike: `/tmp/opencode/rollback/spike-tauri-20261125-174033` (tmpfs; NO borrar sin confirmación) y copia persistente en `~/indiedl-suite/subs/.rollback-tauri-20261125-174033`.
 - Copia de producción creada sin `src-tauri/target/`, sin `runtime/` y sin token.
 - `bundle.resources` incluye `bridge.py` y `backend_worker.py`, así que el binario
-  instalado no depende de `CARGO_MANIFEST_DIR`.
+  instalado no depende de `CARGO_MANIFEST_DIR`. En el bundle viven en `_up_/` y
+  `main.rs` los resuelve con `BaseDirectory::Resource`; en release no hay fallback
+  al árbol fuente. `AppRun` inyecta `PYTHONHOME`/`PYTHONPATH`/`LD_LIBRARY_PATH`
+  hacia el AppDir, así que antes de lanzar el venv se limpian esas variables y
+  el stderr se guarda en `bridge-startup.log`.
 - Las opciones se persisten con escritura atómica y versionado (`version: 1`);
   nunca se llama a `motor.guardar_config()`.
 
 ## Verificación ya ejecutada
 
 - `cargo check` OK y `tauri build --debug --no-bundle` OK con XDG aislado.
-- 14 tests: allowlist, sanitización, paridad de opciones y compuertas XDG (`tests/test_gates.py`).
+- 29 tests: allowlist, sanitización, paridad de opciones, cancelación y compuertas XDG (`tests/test_gates.py`).
 - Paridad byte-a-byte 12/12 en la copia de producción.
 - Bridge: 200 en los endpoints; 401 con token/host malo; 405 en POST; 404 en path desconocido.
 - Arranque real del binario con XDG aislado: se crearon `config/`, `data/salida/`, `cache/` y `bridge-worker.log` bajo el identificador `com.indienow.subsnow.spike`.
+- Arranque real del AppImage instalado (`e4334cf9…24a75`) con Resolve abierto: `bridge.py` y `backend_worker.py` ejecutados desde `_up_/`, `bridge-startup.log` con `GET /health|/opciones|/plantillas|/timeline|/pistas → 200`, config real intacta.
 - `sha256` y `stat` de la config real idénticos antes y después.
 
 ## Puerta abierta (aprobada por Saúl)
