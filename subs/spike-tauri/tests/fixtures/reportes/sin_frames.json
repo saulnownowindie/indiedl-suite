@@ -1,0 +1,10 @@
+{
+  "familia": "sin_frames",
+  "sha_worker": "e5331096d5b0a5208c287d06d006a0e2adbd92ceacfc159f9dc461f5bf90158f",
+  "sha_python": "e5331096d5b0a5208c287d06d006a0e2adbd92ceacfc159f9dc461f5bf90158f",
+  "bytes_worker": 3438,
+  "bytes_python": 3438,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

@@ -1,0 +1,14 @@
+{
+  "base": {},
+  "palabras_2": {"palabras_por_cue": 2},
+  "palabras_3": {"palabras_por_cue": 3},
+  "palabras_4": {"palabras_por_cue": 4},
+  "dur_min_0": {"duracion_min_cue_s": 0.0},
+  "dur_min_12": {"duracion_min_cue_s": 1.2},
+  "sin_frames": {"cuantizar_frames": false},
+  "sin_gramatica": {"corregir_gramatica": false},
+  "offset_pos": {"offset_parakeet_s": 0.2},
+  "deriva_neg": {"deriva_parakeet_s": -0.5},
+  "rango_inout": {"rango": "inout"},
+  "idioma_auto": {"idioma": "auto"}
+}

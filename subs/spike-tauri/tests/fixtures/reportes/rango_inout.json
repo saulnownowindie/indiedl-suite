@@ -1,0 +1,10 @@
+{
+  "familia": "rango_inout",
+  "sha_worker": "8b9b6df352cd7c0ae3fba1547746218fa302f711bfe53e48d7ff7fd1f3dbb3b3",
+  "sha_python": "8b9b6df352cd7c0ae3fba1547746218fa302f711bfe53e48d7ff7fd1f3dbb3b3",
+  "bytes_worker": 3438,
+  "bytes_python": 3438,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

@@ -1,0 +1,10 @@
+{
+  "familia": "dur_min_12",
+  "sha_worker": "65ce3b456199457aa0111a2e30b2b8dcea61116ac33269d94b8115f4021919eb",
+  "sha_python": "65ce3b456199457aa0111a2e30b2b8dcea61116ac33269d94b8115f4021919eb",
+  "bytes_worker": 3438,
+  "bytes_python": 3438,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}
