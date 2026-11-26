@@ -3,6 +3,9 @@
 
 use reqwest::Client;
 use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::State;
 
@@ -12,6 +15,8 @@ pub struct BridgeState {
     pub client: Client,
     /// Si el bridge no arrancó, el chip de la UI lo ve sin ventana en blanco.
     pub startup_error: Option<String>,
+    /// Un solo diálogo de selección de guion a la vez (anti doble clic).
+    pub dialogo_abierto: AtomicBool,
 }
 
 impl BridgeState {
@@ -25,6 +30,7 @@ impl BridgeState {
             token,
             client,
             startup_error: None,
+            dialogo_abierto: AtomicBool::new(false),
         }
     }
 
@@ -38,6 +44,7 @@ impl BridgeState {
             token: String::new(),
             client,
             startup_error: Some(mensaje),
+            dialogo_abierto: AtomicBool::new(false),
         }
     }
 }
@@ -156,4 +163,56 @@ pub async fn generar_estado(state: State<'_, BridgeState>) -> Result<Value, Stri
 #[tauri::command(async)]
 pub async fn cancelar(state: State<'_, BridgeState>) -> Result<Value, String> {
     post(&state, "/cancelar", None).await
+}
+
+/// Abre el diálogo nativo de selección de guion. No acepta rutas desde la WebView:
+/// la ruta elegida viaja sóLO al bridge por HTTP local y nunca se devuelve aquí.
+#[tauri::command(async)]
+pub async fn seleccionar_guion(state: State<'_, BridgeState>) -> Result<Value, String> {
+    if state.dialogo_abierto.swap(true, Ordering::SeqCst) {
+        return Err("dialogo_en_curso".to_string());
+    }
+    let resultado = seleccionar_guion_interno(&state).await;
+    state.dialogo_abierto.store(false, Ordering::SeqCst);
+    resultado
+}
+
+async fn seleccionar_guion_interno(state: &BridgeState) -> Result<Value, String> {
+    let salida = Command::new("/usr/bin/zenity")
+        .arg("--file-selection")
+        .arg("--title=Seleccionar guion")
+        .arg("--file-filter=Guiones | *.txt *.docx *.odt")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|_| "dialogo_no_disponible".to_string())?;
+    match salida.status.code() {
+        Some(0) => {
+            let ruta = String::from_utf8_lossy(&salida.stdout).trim().to_string();
+            if ruta.is_empty() {
+                return Ok(json!({"cancelado": true}));
+            }
+            let nombre = Path::new(&ruta)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("guion")
+                .to_string();
+            let cuerpo = json!({"kind": "guion", "ruta": ruta});
+            let respuesta = post(state, "/archivos", Some(&cuerpo)).await?;
+            let handle = respuesta
+                .get("result")
+                .and_then(|r| r.get("handle"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if handle.is_empty() {
+                return Err("handle_no_devuelto".to_string());
+            }
+            // Sólo el handle y el nombre del archivo: NUNCA la ruta.
+            Ok(json!({"handle": handle, "nombre": nombre}))
+        }
+        Some(1) => Ok(json!({"cancelado": true})),
+        _ => Err("dialogo_error".to_string()),
+    }
 }

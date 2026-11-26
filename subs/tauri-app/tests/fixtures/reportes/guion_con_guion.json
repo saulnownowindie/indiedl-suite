@@ -1,0 +1,10 @@
+{
+  "familia": "guion_con_guion",
+  "sha_worker": "f1c8ebf19d0126b5443bd93e3ed444901fcd29e850e86e7919119d20dfd4787d",
+  "sha_python": "f1c8ebf19d0126b5443bd93e3ed444901fcd29e850e86e7919119d20dfd4787d",
+  "bytes_worker": 13029,
+  "bytes_python": 13029,
+  "byte_a_byte": true,
+  "primer_diff": null,
+  "diff": ""
+}

@@ -30,6 +30,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from collections import namedtuple
 from pathlib import Path
@@ -51,10 +52,28 @@ SALIDA_DIR = Path(os.environ.get("SUBS_SPIKE_SALIDA_DIR") or STATE_DIR / "salida
 PREFIX = Path(
     os.environ.get("SUBS_SPIKE_MOTOR_PREFIX") or Path.home() / ".local/share/Subs-Now"
 )
+# Guion del usuario: NUNCA se guarda la ruta original. El bridge copia el
+# archivo a IMPORTADOS_DIR y aquí sólo vive el handle opaco en memoria.
+IMPORTADOS_DIR = STATE_DIR / "importados"
 for _directorio in (RUNTIME, CONFIG_DIR, STATE_DIR, CACHE_DIR, LOCK_DIR, SALIDA_DIR):
     _directorio.mkdir(parents=True, exist_ok=True)
+IMPORTADOS_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+try:
+    os.chmod(IMPORTADOS_DIR, 0o700)
+except OSError:
+    pass
 
 _cfg_lock = threading.Lock()
+
+
+GUION_HANDLE_RE = re.compile(r"^g-[0-9a-f]{32}$")
+GUION_TTL_S = 1800
+MAX_GUION_BYTES = 5 * 1024 * 1024
+EXTENSIONES_GUION = {".txt", ".docx", ".odt"}
+_guion_lock = threading.Lock()
+_GUIONES = {}  # handle -> {ruta, size, ext, creado}
+_guion_handle = ""  # único handle activo; "" = sin guion
+CLAVES_HANDLE = {"guion"}
 
 # Generación: el fixture siempre; el proyecto real SOLO por allowlist explícita.
 PROYECTO_PRUEBA = "Subs Now Spike Prueba"
@@ -230,6 +249,84 @@ def _sin_rutas(texto):
     return re.sub(r"(?:/[\w.\-]+){2,}", "[ruta]", limpio)
 
 
+def _borrar_copia(entrada):
+    if not isinstance(entrada, dict):
+        return
+    try:
+        Path(entrada.get("ruta") or "").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _revocar_guion():
+    """Libera el único handle activo y borra su copia aislada. Idempotente."""
+    global _guion_handle
+    with _guion_lock:
+        handle = _guion_handle
+        _guion_handle = ""
+        entrada = _GUIONES.pop(handle, None) if handle else None
+    _borrar_copia(entrada)
+
+
+def _ruta_handle(handle):
+    """Devuelve la ruta sandbox de un handle, o None si ya no es válido."""
+    with _guion_lock:
+        entrada = dict(_GUIONES.get(handle) or {})
+    if not entrada:
+        return None
+    if time.monotonic() - float(entrada.get("creado", 0)) > GUION_TTL_S:
+        _revocar_guion()
+        return None
+    try:
+        ruta = Path(entrada["ruta"])
+        ext = str(entrada.get("ext") or "")
+        if (
+            ruta.is_symlink()
+            or ruta.name != f"{handle}{ext}"
+            or ruta.resolve().parent != IMPORTADOS_DIR.resolve()
+            or not ruta.is_file()
+            or ruta.stat().st_size != int(entrada["size"])
+        ):
+            return None
+    except (KeyError, OSError, TypeError, ValueError):
+        return None
+    return str(ruta)
+
+
+def _resolver_guion(estricto=False):
+    """Ruta que recibe el motor. Si hay handle y falla, NO callar silenciosamente."""
+    with _guion_lock:
+        handle = _guion_handle
+    if not handle:
+        return ""
+    ruta = _ruta_handle(handle)
+    if ruta:
+        return ruta
+    if estricto:
+        raise ErrorJob("guion_handle_desconocido", "guion_handle_desconocido")
+    return ""
+
+
+def _handle_guion(valor):
+    """Validador de la clave gobernada `guion`: sólo handle registrado."""
+    global _guion_handle
+    texto = _texto(valor, 64)
+    if not texto:
+        _revocar_guion()
+        return ""
+    if not GUION_HANDLE_RE.match(texto):
+        # Nunca devolvemos el valor: podría ser una ruta del usuario.
+        raise ErrorJob("handle de guion inválido", "handle_invalido")
+    if _ruta_handle(texto) is None:
+        raise ErrorJob("guion_handle_desconocido", "guion_handle_desconocido")
+    with _guion_lock:
+        if _guion_handle and _guion_handle != texto:
+            anterior = _GUIONES.pop(_guion_handle, None)
+            _borrar_copia(anterior)
+        _guion_handle = texto
+    return ""
+
+
 # Espejo de `subtitulos.IDIOMAS_VALIDOS`. Si el motor está disponible se usa
 # esa tupla; si no, este fallback mantiene el mismo vocabulario.
 IDIOMAS_VALIDOS = (
@@ -312,12 +409,16 @@ CLAVES_PUBLICAS = set(OPCIONES_PERMITIDAS) | {
     "plantilla",
     "plantilla_maquina_escribir",
     "pistas",
+    "guion_cargado",  # booleano calculado, NUNCA la ruta ni el handle
 }
 
 
 def _publicas():
     with _cfg_lock:
-        return {k: v for k, v in _cfg_spike.items() if k in CLAVES_PUBLICAS}
+        publicas = {k: v for k, v in _cfg_spike.items() if k in CLAVES_PUBLICAS}
+    with _guion_lock:
+        publicas["guion_cargado"] = bool(_guion_handle)
+    return publicas
 
 
 def _cargar_opciones_guardadas():
@@ -341,11 +442,12 @@ def _guardar_opciones():
             json.dumps(
                 {
                     "version": 1,
-                    # Las opciones efímeras (txt) se olvidan al cerrar.
+                    # Las opciones efímeras (txt) y el estado del guion se
+                    # olvidan al cerrar; nunca se persiste una ruta ni un handle.
                     "opciones": {
                         k: v
                         for k, v in _publicas().items()
-                        if k not in OPCIONES_EFIMERAS
+                        if k not in OPCIONES_EFIMERAS and k != "guion_cargado"
                     },
                 },
                 ensure_ascii=False,
@@ -392,7 +494,7 @@ class ReadOnlyBackend:
     def opciones_actualizar(self, params):
         if not isinstance(params, dict):
             raise ValueError("se esperaba un objeto con opciones")
-        extras = {"plantilla_maquina_escribir", "pistas"}
+        extras = {"plantilla_maquina_escribir", "pistas"} | CLAVES_HANDLE
         desconocidas = sorted(set(params) - set(OPCIONES_PERMITIDAS) - extras)
         if desconocidas:
             raise ValueError(f"opciones no permitidas: {', '.join(desconocidas)}")
@@ -401,6 +503,10 @@ class ReadOnlyBackend:
                 raise RuntimeError(
                     "job_en_curso: no se pueden cambiar opciones mientras genera"
                 )
+            # `guion` es una clave gobernada: su valor es un handle opaco, nunca
+            # una ruta. Se valida ANTES de aplicar cualquier otro cambio.
+            if "guion" in params:
+                _handle_guion(params["guion"])
         cambios = {}
         for clave, valor in params.items():
             if clave in OPCIONES_PERMITIDAS:
@@ -432,6 +538,48 @@ class ReadOnlyBackend:
             _cfg_spike.update(cambios)
         _guardar_opciones()
         return _publicas()
+
+    @_sin_ruido
+    def registrar_archivo(self, params):
+        """Registra la copia aislada que el bridge ya validó. Sin rutas al exterior."""
+        global _guion_handle
+        if not isinstance(params, dict) or set(params) != {"kind", "handle", "ruta"}:
+            raise ErrorJob("campos de archivo inválidos", "archivo_invalido")
+        if params["kind"] != "guion":
+            raise ErrorJob("tipo de archivo no permitido", "kind_no_permitido")
+        handle = _texto(params["handle"], 64)
+        if not GUION_HANDLE_RE.match(handle):
+            raise ErrorJob("handle de archivo inválido", "handle_invalido")
+        ruta = Path(params["ruta"] or "")
+        ext = ruta.suffix.lower()
+        try:
+            if (
+                ext not in EXTENSIONES_GUION
+                or ruta.name != f"{handle}{ext}"
+                or ruta.is_symlink()
+                or ruta.resolve().parent != IMPORTADOS_DIR.resolve()
+                or not ruta.is_file()
+            ):
+                raise ErrorJob("archivo fuera del sandbox", "archivo_invalido")
+            size = ruta.stat().st_size
+            if size <= 0 or size > MAX_GUION_BYTES:
+                raise ErrorJob("tamaño de archivo inválido", "archivo_demasiado_grande")
+        except OSError:
+            raise ErrorJob("archivo no disponible", "archivo_invalido")
+        with _guion_lock:
+            if handle in _GUIONES:
+                raise ErrorJob("handle ya registrado", "handle_duplicado")
+            anterior = _guion_handle
+            _guion_handle = ""
+            _borrar_copia(_GUIONES.pop(anterior, None) if anterior else None)
+            _GUIONES[handle] = {
+                "ruta": str(ruta),
+                "size": size,
+                "ext": ext,
+                "creado": time.monotonic(),
+            }
+            _guion_handle = handle
+        return {"kind": "guion", "handle": handle, "bytes": size}
 
     @_sin_ruido
     def info_timeline(self):
@@ -529,8 +677,9 @@ class ReadOnlyBackend:
                     pass
         cfg.update(
             {
-                # Frontera dura: nada de esto puede venir de la UI.
-                "guion": "",
+                # Frontera dura: nada de esto puede venir de la UI como ruta
+                # libre. El guion, si hay, es la COPIA aislada de un handle.
+                "guion": _resolver_guion(estricto=True),
                 "srt": str(SALIDA_DIR / entrada.salida),
                 "subs": True,
                 "comparar": False,
@@ -712,6 +861,9 @@ def _ejecutar_generacion(ident, cfg, entrada_id, con_txt=False):
             except OSError:
                 pass
         _limpiar_temporales_job()
+        # El handle de guion es de un solo uso: se libera al terminar el job,
+        # incluso si se canceló o falló. Nunca se reutiliza una copia vieja.
+        _revocar_guion()
         with _trabajo_lock:
             if (
                 _trabajo.get("id") == ident
@@ -845,6 +997,7 @@ METODOS = {
     "config": "config",
     "opciones": "opciones",
     "opciones_actualizar": "opciones_actualizar",
+    "registrar_archivo": "registrar_archivo",
     "info_timeline": "info_timeline",
     "pistas": "pistas",
     "plantillas": "plantillas",

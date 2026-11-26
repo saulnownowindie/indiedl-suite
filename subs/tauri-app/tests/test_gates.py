@@ -138,6 +138,50 @@ class GatesTests(unittest.TestCase):
                 )
                 self.assertNotIn("txt", guardado_tras_reinicio["opciones"])
 
+                # N4: el guion entra por handle opaco; la ruta real nunca se
+                # expone, nunca se persiste y muere al reconectar.
+                original = base / "guion-original.txt"
+                original.write_text("esto es un guion de prueba\n", encoding="utf-8")
+                estado, cuerpo = pedir(
+                    "POST", "/archivos", {"kind": "guion", "ruta": str(original)}
+                )
+                self.assertEqual(estado, 200, cuerpo)
+                handle = cuerpo["result"]["handle"]
+                self.assertRegex(handle, r"^g-[0-9a-f]{32}$")
+                self.assertNotIn(str(original), json.dumps(cuerpo))
+                copia = dirs["STATE"] / "importados" / f"{handle}.txt"
+                self.assertTrue(copia.is_file())
+
+                estado, cuerpo = pedir("POST", "/opciones", {"guion": handle})
+                self.assertEqual(estado, 200, cuerpo)
+                self.assertTrue(cuerpo["result"]["guion_cargado"])
+                self.assertNotIn(str(original), json.dumps(cuerpo))
+                estado, publicas = pedir("GET", "/opciones")
+                self.assertTrue(publicas["result"]["guion_cargado"])
+                self.assertNotIn("guion", publicas["result"])
+                guardado_guion = json.loads(guardado.read_text(encoding="utf-8"))
+                self.assertNotIn("guion", guardado_guion["opciones"])
+
+                estado, cuerpo = pedir("POST", "/opciones", {"guion": str(original)})
+                self.assertEqual(estado, 400, cuerpo)
+                self.assertEqual(cuerpo["code"], "handle_invalido")
+                self.assertNotIn(str(original), json.dumps(cuerpo))
+                estado, cuerpo = pedir("GET", "/archivos")
+                self.assertEqual(estado, 405, cuerpo)
+
+                estado, cuerpo = pedir("POST", "/reconectar", {})
+                self.assertEqual(estado, 200, cuerpo)
+                for _ in range(60):
+                    estado, salud = pedir("GET", "/health")
+                    if estado == 200 and salud.get("worker") == "up":
+                        break
+                    time.sleep(0.25)
+                else:
+                    self.fail("el worker no volvió tras el segundo /reconectar")
+                estado, publicas = pedir("GET", "/opciones")
+                self.assertFalse(publicas["result"]["guion_cargado"])
+                self.assertFalse(copia.exists())
+
                 # Cancelar sin job es conflicto de negocio, no fallo del worker.
                 pid_antes = pedir("GET", "/health")[1]["pid"]
                 estado, cuerpo = pedir("POST", "/cancelar", {})
@@ -191,6 +235,25 @@ class GatesTests(unittest.TestCase):
             "BaseDirectory::Resource",
         ):
             self.assertIn(marcador, main)
+        self.assertIn("seleccionar_guion", main)
+        comandos = (APP / "src-tauri/src/commands.rs").read_text(encoding="utf-8")
+        for marcador in (
+            "/usr/bin/zenity",
+            "--file-selection",
+            "/archivos",
+            "dialogo_abierto",
+            "Stdio::null()",
+        ):
+            self.assertIn(marcador, comandos)
+        puente = (APP / "bridge.py").read_text(encoding="utf-8")
+        for marcador in (
+            "IMPORTADOS_DIR",
+            "_validar_y_copiar_guion",
+            "threading.RLock()",
+            '"/archivos"',
+        ):
+            self.assertIn(marcador, puente)
+
         conf = json.loads(
             (APP / "src-tauri/tauri.conf.json").read_text(encoding="utf-8")
         )

@@ -1,9 +1,9 @@
 {
-  "familia": "idioma_auto",
-  "sha_worker": "d02fecdac2572c187d1e257e3ede8d6f00e02aed8e903fa3de14f6f0a8a19b7c",
-  "sha_python": "d02fecdac2572c187d1e257e3ede8d6f00e02aed8e903fa3de14f6f0a8a19b7c",
-  "bytes_worker": 13028,
-  "bytes_python": 13028,
+  "familia": "guion_con_guion",
+  "sha_worker": "f1c8ebf19d0126b5443bd93e3ed444901fcd29e850e86e7919119d20dfd4787d",
+  "sha_python": "f1c8ebf19d0126b5443bd93e3ed444901fcd29e850e86e7919119d20dfd4787d",
+  "bytes_worker": 13029,
+  "bytes_python": 13029,
   "byte_a_byte": true,
   "primer_diff": null,
   "diff": ""

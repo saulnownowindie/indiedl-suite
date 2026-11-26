@@ -3,9 +3,10 @@
 
 - Escucha únicamente en 127.0.0.1.
 - Whitelist: GET /health|/config|/opciones|/timeline|/pistas|/plantillas|/generar_estado
-  y POST /opciones (sólo memoria del worker), /reconectar (reinicia el worker
-  para volver a enlazar Resolve), /generar (escribe el SRT de prueba) y
-  /cancelar (cancelación cooperativa; NUNCA reinicia el worker).
+  y POST /opciones (sólo memoria del worker), /archivos (copia un guion al
+  sandbox y devuelve un handle opaco), /reconectar (reinicia el worker para
+  volver a enlazar Resolve), /generar (escribe el SRT de prueba) y /cancelar
+  (cancelación cooperativa; NUNCA reinicia el worker).
   Cualquier otro método o path devuelve 405/404.
 - Token: se lee por stdin (lo genera Rust). Nunca por argv, disco ni WebView.
   Sin stdin se genera uno efímero en memoria (sólo para pruebas locales).
@@ -16,17 +17,20 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import secrets
 import select
 import signal
+import stat as statmod
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -35,10 +39,19 @@ RUNTIME = Path(os.environ.get("SUBS_SPIKE_RUNTIME_DIR") or APP / "runtime")
 STATE_DIR = Path(os.environ.get("SUBS_SPIKE_STATE_DIR") or RUNTIME / "state")
 SALIDA_DIR = Path(os.environ.get("SUBS_SPIKE_SALIDA_DIR") or STATE_DIR / "salida")
 TMP_DIR = RUNTIME / "tmp"
+IMPORTADOS_DIR = STATE_DIR / "importados"
+MAX_GUION_BYTES = 5 * 1024 * 1024
+MAX_DESCOMPRIMIDO_GUION = 20 * 1024 * 1024
+EXTENSIONES_GUION = {".txt", ".docx", ".odt"}
 RUNTIME.mkdir(parents=True, exist_ok=True)
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 SALIDA_DIR.mkdir(parents=True, exist_ok=True)
 TMP_DIR.mkdir(parents=True, exist_ok=True)
+IMPORTADOS_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+try:
+    os.chmod(IMPORTADOS_DIR, 0o700)
+except OSError:
+    pass
 LOG_FILE = STATE_DIR / "bridge-worker.log"
 _log_worker = None
 
@@ -84,7 +97,9 @@ _entorno["WAYLAND_DISPLAY"] = ""
 # El motor usa tempfile sin dir; lo confinamos al runtime aislado.
 _entorno["TMPDIR"] = str(TMP_DIR)
 _worker = None
-_worker_lock = threading.Lock()
+# RLock: `/archivos` mantiene el lock durante copia + registro y `_llamworker`
+# lo re-adquiere; `/reconectar` usa el mismo lock para no carrera con la copia.
+_worker_lock = threading.RLock()
 _contador = 0
 _listo = threading.Event()
 _resolve_ok = False  # el worker puede estar vivo pero sin motor de Resolve
@@ -114,6 +129,120 @@ def _limpiar_temporales():
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+class GuionError(Exception):
+    """Error con código fijo: NUNCA incluye la ruta del archivo del usuario."""
+
+    def __init__(self, codigo):
+        super().__init__(codigo)
+        self.codigo = codigo
+
+
+def _limpiar_importados():
+    """Copias de guion son efímeras: mueren con el bridge / al reconectar."""
+    try:
+        est = IMPORTADOS_DIR.lstat()
+        if not statmod.S_ISDIR(est.st_mode) or statmod.S_ISLNK(est.st_mode):
+            raise GuionError("archivo_invalido")
+    except OSError:
+        IMPORTADOS_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for entrada in IMPORTADOS_DIR.iterdir():
+        try:
+            if entrada.is_file() or entrada.is_symlink():
+                entrada.unlink()
+        except OSError:
+            pass
+
+
+def _validar_y_copiar_guion(ruta_texto):
+    """Valida con fd y copia a importados/. Devuelve (handle, extensión, bytes).
+
+    Todos los errores son códigos fijos: la ruta nunca se devuelve ni se loguea.
+    """
+    if (
+        not isinstance(ruta_texto, str)
+        or not ruta_texto
+        or not ruta_texto.startswith("/")
+    ):
+        raise GuionError("archivo_invalido")
+    origen = Path(ruta_texto)
+    actual = Path("/")
+    try:
+        for parte in origen.parts[1:]:
+            actual = actual / parte
+            if statmod.S_ISLNK(actual.lstat().st_mode):
+                raise GuionError("archivo_simlink")
+        fd = os.open(str(origen), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except GuionError:
+        raise
+    except OSError:
+        raise GuionError("archivo_inexistente")
+    try:
+        info = os.fstat(fd)
+        if not statmod.S_ISREG(info.st_mode):
+            raise GuionError("archivo_no_regular")
+        if info.st_mode & 0o022:
+            raise GuionError("archivo_no_regular")
+        size = info.st_size
+        if size <= 0 or size > MAX_GUION_BYTES:
+            raise GuionError("archivo_demasiado_grande")
+        ext = origen.suffix.lower()
+        if ext not in EXTENSIONES_GUION:
+            raise GuionError("archivo_extension")
+        bloques = []
+        restante = size
+        while restante > 0:
+            bloque = os.read(fd, min(restante, 64 * 1024))
+            if not bloque:
+                raise GuionError("archivo_inexistente")
+            bloques.append(bloque)
+            restante -= len(bloque)
+        datos = b"".join(bloques)
+    finally:
+        os.close(fd)
+    if ext == ".txt":
+        try:
+            texto = datos.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise GuionError("archivo_contenido_invalido")
+        if "\x00" in texto:
+            raise GuionError("archivo_contenido_invalido")
+    else:
+        if datos[:4] != b"PK\x03\x04":
+            raise GuionError("archivo_contenido_invalido")
+        try:
+            with zipfile.ZipFile(io.BytesIO(datos)) as archivo:
+                miembro = "word/document.xml" if ext == ".docx" else "content.xml"
+                if miembro not in archivo.namelist():
+                    raise GuionError("archivo_contenido_invalido")
+                if (
+                    sum(i.file_size for i in archivo.infolist())
+                    > MAX_DESCOMPRIMIDO_GUION
+                ):
+                    raise GuionError("archivo_demasiado_grande")
+        except (zipfile.BadZipFile, OSError, ValueError):
+            raise GuionError("archivo_contenido_invalido")
+    handle = "g-" + secrets.token_hex(16)
+    destino = IMPORTADOS_DIR / f"{handle}{ext}"
+    temporal = IMPORTADOS_DIR / f".{handle}.tmp"
+    try:
+        fd_salida = os.open(
+            str(temporal), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600
+        )
+        with os.fdopen(fd_salida, "wb") as salida:
+            salida.write(datos)
+        os.replace(temporal, destino)
+        os.chmod(destino, 0o600)
+    except GuionError:
+        raise
+    except OSError:
+        try:
+            temporal.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise GuionError("archivo_invalido")
+    return handle, ext, size
 
 
 def _abrir_log():
@@ -180,6 +309,8 @@ def _reiniciar_worker():
 def _reconectar():
     """Reinicia el worker para que vuelva a importar Resolve si se abrió tarde."""
     with _worker_lock:
+        # Los handles mueren con el worker: limpiar copias antes de reiniciar.
+        _limpiar_importados()
         _reiniciar_worker()
         if not _listo.wait(ESPERA_ARRANQUE_S):
             return False, {
@@ -275,11 +406,31 @@ def _sanitizar_objeto(valor):
 
 def _estado_error(payload: dict) -> int:
     codigo = str(payload.get("code") or "")
-    if codigo in {"job_en_curso", "job_no_activo", "job_ya_terminado"} or (
-        "job_en_curso" in str(payload.get("message") or "")
-    ):
+    if codigo in {
+        "job_en_curso",
+        "job_no_activo",
+        "job_ya_terminado",
+        "handle_duplicado",
+        "demasiados_archivos",
+    } or "job_en_curso" in str(payload.get("message") or ""):
         return 409
-    if codigo in {"ValueError", "KeyError", "TypeError"}:
+    if codigo == "guion_handle_desconocido":
+        return 404
+    if codigo in {
+        "ValueError",
+        "KeyError",
+        "TypeError",
+        "cuerpo_invalido",
+        "archivo_invalido",
+        "archivo_inexistente",
+        "archivo_no_regular",
+        "archivo_simlink",
+        "archivo_extension",
+        "archivo_demasiado_grande",
+        "archivo_contenido_invalido",
+        "handle_invalido",
+        "kind_no_permitido",
+    }:
         return 400
     return 503
 
@@ -335,7 +486,7 @@ class Manejador(BaseHTTPRequestHandler):
                 },
             )
             return
-        if ruta == "/cancelar":
+        if ruta in {"/cancelar", "/archivos"}:
             self._no_permitido()
             return
         metodo = METODOS.get(ruta)
@@ -380,6 +531,60 @@ class Manejador(BaseHTTPRequestHandler):
             )
             return
         ruta = self.path.split("?", 1)[0]
+        if ruta == "/archivos":
+            datos, error = self._cuerpo()
+            if error:
+                self.close_connection = True
+                self._salir(
+                    400, {"code": "cuerpo_invalido", "message": "cuerpo inválido"}
+                )
+                return
+            if (
+                datos is None
+                or set(datos) != {"kind", "ruta"}
+                or datos.get("kind") != "guion"
+                or not isinstance(datos.get("ruta"), str)
+            ):
+                self._salir(
+                    400,
+                    {
+                        "code": "archivo_invalido",
+                        "message": "sólo se acepta un guion con ruta",
+                    },
+                )
+                return
+            # Copia + registro bajo el MISMO lock que /reconectar: no puede
+            # morir el worker entre medias y dejar un handle apuntando a nada.
+            with _worker_lock:
+                try:
+                    handle, ext, size = _validar_y_copiar_guion(datos["ruta"])
+                except GuionError as exc:
+                    self._salir(
+                        400, {"code": exc.codigo, "message": "archivo no aceptado"}
+                    )
+                    return
+                ok, payload = _llamworker(
+                    "registrar_archivo",
+                    {
+                        "kind": "guion",
+                        "handle": handle,
+                        "ruta": str(IMPORTADOS_DIR / f"{handle}{ext}"),
+                    },
+                )
+            if ok:
+                # Ni la ruta original ni la copia: sólo el handle opaco.
+                self._salir(
+                    200, {"ok": True, "result": {"handle": handle, "bytes": size}}
+                )
+            else:
+                self._salir(
+                    _estado_error(payload),
+                    {
+                        "code": payload.get("code", "error"),
+                        "message": _sanitizar(payload.get("message")),
+                    },
+                )
+            return
         if ruta == "/reconectar":
             self._descartar_cuerpo()
             ok, payload = _reconectar()
@@ -453,7 +658,7 @@ class Manejador(BaseHTTPRequestHandler):
             405,
             {
                 "code": "metodo_no_permitido",
-                "message": "sólo GET y POST /opciones|/generar|/cancelar",
+                "message": "sólo GET y POST /opciones|/archivos|/generar|/cancelar",
             },
         )
 
@@ -471,6 +676,7 @@ class Manejador(BaseHTTPRequestHandler):
 
 def main():
     global PORT
+    _limpiar_importados()
     servidor = ThreadingHTTPServer((HOST, PORT), Manejador)
     servidor.daemon_threads = True
     # Con BRIDGE_PORT=0 el SO elige el puerto; la validación de Host debe usar

@@ -144,3 +144,6 @@ revalida dentro del hilo antes de llamar al motor.
 Sin cancelación real: si se cierra la app, el worker muere y el job se pierde;
 el SRT destino queda entero o no existe (escritura atómica), y los `.tmp`
 huérfanos se limpian al arrancar el bridge.
+
+
+**Guion por handle opaco (paridad funcional):** el botón «Elegir guion…» abre un diálogo `zenity` en Rust; el path nunca vuelve al WebView ni se escribe en logs ni en `opciones.json`. El bridge valida/copia el archivo a `state/importados/` (0600, dir 0700) y devuelve sólo `{handle,bytes}` con un handle `g-<32 hex>`; el worker guarda UNA copia activa en memoria, con TTL y revoke al terminar el job. `guion` nunca es una clave pública ni persistida: `/opciones` expone sólo `guion_cargado`. Verificado con `python tests/harness_paridad.py matriz_guion` (2/2 byte-a-byte, con y sin guion; el guion cambia `AI`→`A.I.` y cambia el hash), `tests/test_guion.py` y `tests/test_gates.py`. AppImage release actual `0ff44207…f772`.

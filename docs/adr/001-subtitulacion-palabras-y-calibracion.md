@@ -221,3 +221,10 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
   AppImage release `2c8482b…52005f` instalado con backup y smoke real bajo Xvfb;
   config real sha256 `084fb92c…2611` y default Tk intactos. Siguen sin habilitarse
   traducción, forced alignment, diccionario, rutas de usuario y aplicación en timeline.
+
+
+### Anexo: guion por handle opaco (2026-11-26)
+
+- Contexto: la app Tk admite `.txt/.docx/.odt` como guion, pero la config real trae una ruta ajena al sandbox. Copiarla a Tauri saltaría los inmutables.
+- Decisión: el usuario elige el archivo con un diálogo nativo (`zenity`) invocado desde Rust sin parámetros de ruta; el bridge valida y copia dentro de `state/importados/` y entrega un handle opaco; el worker resuelve ese handle a la copia aislada. Nunca se persiste la ruta ni el handle; se libera al terminar el job.
+- Consecuencia: 37/37 tests, 12/12 SRT + 12/12 TXT + 2/2 guion byte-a-byte; AppImage `0ff44207…f772`; config real y default Tk intactos. Sigue sin habilitarse traducción, forced alignment, diccionario y aplicación en timeline.

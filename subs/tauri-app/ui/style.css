@@ -200,6 +200,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 }
 .acciones-secundarias { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acciones-secundarias button { flex: 1 1 180px; }
+#guion-nombre { flex: 1 1 140px; color: var(--texto-2); overflow-wrap: anywhere; }
 #copiado:empty { display: none; }
 #copiado:not(:empty) { flex-basis: 100%; color: var(--violeta-claro); font-size: var(--fs-micro); }
 

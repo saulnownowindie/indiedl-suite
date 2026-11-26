@@ -29,7 +29,7 @@ const CLAVES_INFORME = [
   "offset_whisper_s", "deriva_whisper_s", "write_on_pct", "intercalado_activo",
   "intercalado_delim", "intercalado_font_a", "intercalado_style_a", "intercalado_size_a",
   "intercalado_font_b", "intercalado_style_b", "intercalado_size_b",
-  "rango", "plantilla", "plantilla_maquina_escribir", "pistas", "txt",
+  "rango", "plantilla", "plantilla_maquina_escribir", "pistas", "txt", "guion_cargado",
 ];
 const cfgPublico = (cfg) => Object.fromEntries(
   CLAVES_INFORME.filter((clave) => cfg && Object.hasOwn(cfg, clave)).map((clave) => [clave, cfg[clave]])
@@ -102,6 +102,11 @@ function pintarConfig(cfg) {
   $("cfg-corregir_gramatica").checked = valorLogico(cfg.corregir_gramatica);
   $("cfg-intercalado_activo").checked = valorLogico(cfg.intercalado_activo);
   $("cfg-txt").checked = valorLogico(cfg.txt);
+  if ($("guion-nombre") && $("guion-nombre").dataset.guion !== "1") {
+    $("guion-nombre").textContent = valorLogico(cfg.guion_cargado)
+      ? "Guion cargado en la sesión"
+      : "Sin guion";
+  }
   $("cfg-intercalado_delim").value = texto(cfg.intercalado_delim, "*");
   for (const clave of [
     "intercalado_font_a", "intercalado_style_a", "intercalado_size_a",
@@ -263,6 +268,29 @@ $("btn-fuente").addEventListener("click", async () => {
   informe.fuente = await cargarFuente();
 });
 
+$("btn-guion").addEventListener("click", async () => {
+  const boton = $("btn-guion");
+  boton.disabled = true;  // anti doble clic / dos diálogos
+  try {
+    const elegido = await invocar("seleccionar_guion");
+    if (elegido?.cancelado || !elegido?.handle) {
+      $("guion-nombre").textContent = "Sin guion";
+      delete $("guion-nombre").dataset.guion;
+      return;
+    }
+    const cfg = await guardarOpciones({ guion: elegido.handle });
+    if (cfg && valorLogico(cfg.guion_cargado)) {
+      // Sólo el nombre del archivo: la ruta nunca llega desde Rust a esta UI.
+      $("guion-nombre").textContent = `Guion: ${elegido.nombre || "seleccionado"}`;
+      $("guion-nombre").dataset.guion = "1";
+    }
+  } catch (error) {
+    notificarCambio(`No se pudo cargar el guion: ${mensajeError(error)}`);
+  } finally {
+    boton.disabled = false;
+  }
+});
+
 $("btn-revision").addEventListener("click", async () => {
   const cambios = {};
   document.querySelectorAll("[data-clave]").forEach((entrada) => {
@@ -342,8 +370,16 @@ function limpiarPoll() {
   $("btn-cancelar").disabled = true;
 }
 
+function liberarGuion() {
+  const etiqueta = $("guion-nombre");
+  if (!etiqueta) return;
+  etiqueta.textContent = "Sin guion (se liberó al terminar)";
+  delete etiqueta.dataset.guion;
+}
+
 function fallarGenerar(mensaje) {
   limpiarPoll();
+  liberarGuion();
   $("medidor").hidden = true;
   $("barra").style.width = "0%";
   $("error-generar").textContent = mensaje;
@@ -361,6 +397,7 @@ async function sondearGenerar(inicioMs) {
     const estadoJob = mostrarProgreso(datos);
     if (estadoJob === "listo") {
       limpiarPoll();
+      liberarGuion();
       $("resultado-generar").textContent = jobConTxt
         ? "SRT y transcripción TXT generados en la sesión aislada."
         : "SRT generado en la sesión aislada.";
@@ -369,6 +406,7 @@ async function sondearGenerar(inicioMs) {
     }
     if (estadoJob === "cancelado") {
       limpiarPoll();
+      liberarGuion();
       $("progreso-texto").textContent = "Generación cancelada.";
       $("medidor").hidden = true;
       $("barra").style.width = "0%";

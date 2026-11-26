@@ -12,6 +12,8 @@ import difflib
 import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,8 @@ INMUTABLES = {
 # `txt` es gobernado por la UI (opción efímera): la matriz base lo deja
 # apagado y la matriz TXT lo enciende; el resto de inmutables no cambia.
 INMUTABLES_TXT = {**INMUTABLES, "txt": True}
+# Con guion, `cfg["guion"]` es la copia aislada; el resto sigue inmutable.
+INMUTABLES_GUION = {k: v for k, v in INMUTABLES.items() if k != "guion"}
 
 HIJO = r"""
 import json, sys
@@ -135,13 +139,32 @@ def cmd_cfg(args):
     bw.backend.opciones_actualizar(jd(FIX / "familias.json")[nombre_familia])
     if getattr(args, "txt", False):
         bw.backend.opciones_actualizar({"txt": True})
+    guion = getattr(args, "guion_handle", None)
+    if guion:
+        bw.backend.registrar_archivo(
+            {
+                "kind": "guion",
+                "handle": guion,
+                "ruta": getattr(args, "guion_ruta", ""),
+            }
+        )
+        bw.backend.opciones_actualizar({"guion": guion})
     if getattr(args, "allow", None):
         bw._C1_ENTRADAS = [bw.FIXTURE] + bw._parsear_c1(args.allow)
         entrada = bw._C1_ENTRADAS[-1]
         cfg = bw.backend._cfg_generacion(entrada)
     else:
         cfg = bw.backend._cfg_generacion()
-    assert_inmutables(cfg, INMUTABLES_TXT if getattr(args, "txt", False) else None)
+    esperado = (
+        INMUTABLES_GUION
+        if guion
+        else INMUTABLES_TXT
+        if getattr(args, "txt", False)
+        else INMUTABLES
+    )
+    assert_inmutables(cfg, esperado)
+    if guion and cfg.get("guion") != getattr(args, "guion_ruta", ""):
+        raise AssertionError("el guion no resolvió a la copia aislada")
     salida = Path(args.dir) / f"{args.familia}.cfg.json"
     jw(salida, cfg)
     print(salida)
@@ -195,6 +218,17 @@ def cmd_worker(args):
         )
         if getattr(args, "txt", False):
             pedir("opciones_actualizar", {"txt": True})
+        guion = getattr(args, "guion_handle", None)
+        if guion:
+            pedir(
+                "registrar_archivo",
+                {
+                    "kind": "guion",
+                    "handle": guion,
+                    "ruta": getattr(args, "guion_ruta", ""),
+                },
+            )
+            pedir("opciones_actualizar", {"guion": guion})
         pedir("generar_iniciar")
         while True:
             estado = pedir("generar_estado")
@@ -217,7 +251,19 @@ def cmd_worker(args):
 
 def cmd_python(args):
     cfg = dict(jd(args.cfg))
-    assert_inmutables(cfg, INMUTABLES_TXT if getattr(args, "txt", False) else None)
+    # El worker revoca (borra) su copia al terminar: el proceso Python puro
+    # necesita su propia copia del MISMO contenido, no la ruta ya borrada.
+    guion_python = getattr(args, "guion_python", None)
+    if guion_python:
+        cfg["guion"] = guion_python
+    esperado = (
+        INMUTABLES_GUION
+        if cfg.get("guion")
+        else INMUTABLES_TXT
+        if getattr(args, "txt", False)
+        else INMUTABLES
+    )
+    assert_inmutables(cfg, esperado)
     directorio = Path(args.dir)
     salida = directorio / f"{args.familia}.python.srt"
     cfg["srt"] = str(salida)
@@ -521,6 +567,71 @@ def cmd_matriz_txt(args):
     return resultado
 
 
+def cmd_matriz_guion(args):
+    """Dos casos: sin guion y con un guion copiado al sandbox por handle."""
+    directorio = nueva_dir()
+    print(f"dir={directorio}")
+    bw = importar_worker()
+    bw.IMPORTADOS_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Guion REAL del propio audio, con una sola diferencia ortográfica:
+    # "AI" -> "A.I.". Así se demuestra que el handle cambia la salida y que
+    # ambas vías (worker y motor puro) aplican exactamente la misma corrección.
+    lineas = []
+    for linea in RSRT.read_text(encoding="utf-8").splitlines():
+        limpia = re.sub(r"<[^>]+>", "", linea).strip()
+        if not limpia or limpia.isdigit() or "-->" in limpia:
+            continue
+        lineas.append(limpia)
+    contenido = " ".join(" ".join(lineas).split())
+    contenido = re.sub(r"\b(?:AI|A\.I\.)\b", "A.I.", contenido)
+    if "A.I." not in contenido:
+        raise AssertionError("el audio de prueba no contiene la palabra AI")
+    resultado = 0
+    for nombre, con_guion in (("sin_guion", False), ("con_guion", True)):
+        print(f"--- {nombre} ---", flush=True)
+        handle, ruta = None, ""
+        if con_guion:
+            handle = "g-" + secrets.token_hex(16)
+            ruta = str(bw.IMPORTADOS_DIR / f"{handle}.txt")
+            Path(ruta).write_text(contenido, encoding="utf-8")
+        comunes = argparse.Namespace(
+            familia="base",
+            dir=str(directorio),
+            opciones_familia="base",
+            guion_handle=handle,
+            guion_ruta=ruta,
+        )
+        # cfg primero: registra el handle en este proceso mientras la copia
+        # existe; el worker lo registrará de nuevo y lo revocará al terminar.
+        cmd_cfg(comunes)
+        cmd_worker(comunes)
+        ruta_python = ""
+        if con_guion:
+            ruta_python = str(directorio / f"{handle}.python-guion.txt")
+            Path(ruta_python).write_text(contenido, encoding="utf-8")
+        cmd_python(
+            argparse.Namespace(
+                familia="base",
+                dir=str(directorio),
+                cfg=str(directorio / "base.cfg.json"),
+                guion_handle=handle,
+                guion_ruta=ruta,
+                guion_python=ruta_python,
+            )
+        )
+        codigo = cmd_comparar(
+            argparse.Namespace(
+                familia=f"guion_{nombre}",
+                worker=str(directorio / "base.worker.srt"),
+                python_=str(directorio / "base.python.srt"),
+            )
+        )
+        resultado = max(resultado, codigo)
+        if con_guion:
+            Path(ruta).unlink(missing_ok=True)
+    return resultado
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -533,6 +644,7 @@ def main():
             "comparar",
             "matriz",
             "matriz_txt",
+            "matriz_guion",
             "corpus",
         ],
     )
@@ -551,6 +663,7 @@ def main():
         "comparar": cmd_comparar,
         "matriz": cmd_matriz,
         "matriz_txt": cmd_matriz_txt,
+        "matriz_guion": cmd_matriz_guion,
         "corpus": cmd_corpus,
     }
     return acciones[args.accion](args) or 0
