@@ -164,5 +164,9 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
 - Límite aceptado: cerrar la app durante un job continúa siendo kill, no
   cancelación cooperativa. El fallback del motor a `~/Documents` no se modifica;
   se mitiga con preflight, `TMPDIR` aislado y postcondición.
+- E2E real contra Resolve en `Subs Now Spike Prueba`/`Spike Test`: `VEREDICTO=ok`
+  con ack de cancelación `0.004 s`, estado `cancelado` al 5 %, worker PID estable,
+  sin SRT/`.tmp`/ffmpeg residuales, timeline y `~/Documents` intactos, y segundo
+  job hasta `listo` (`/tmp/opencode/cancel_e2e.log`).
 - La config real queda con sha256 `084fb92c…2611` y ningún SRT del usuario se
   toca. El default sigue siendo Tk.

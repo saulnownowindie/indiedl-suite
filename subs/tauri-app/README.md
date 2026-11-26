@@ -66,6 +66,10 @@ abrió después de arrancar la app.
   fallback a `~/Documents` si falla su escritura atómica; el spike lo mitiga
   con preflight, `TMPDIR` aislado y postcondición, pero no modifica ese
   comportamiento del motor.
+- Evidencia real (2026-11-25): `/tmp/opencode/probar_cancelacion_tauri_app.py`
+  bajo scope `cancel-e2e` → `VEREDICTO=ok`; ack `0.004 s`, `cancelado` al 5 %,
+  worker PID estable, sin SRT/`.tmp`/ffmpeg residuales, `~/Documents` y timeline
+  intactos, y job 2 hasta `listo`. Log: `/tmp/opencode/cancel_e2e.log`.
 
 **C2 — config real (2026-11-25):** no se migra. Quince claves quedan fijas por
 diseño: `srt`, `guion`, `subs`, `txt`, `comparar`, `solo_srt`, `traducir`,
