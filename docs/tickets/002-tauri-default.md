@@ -2,7 +2,7 @@
 
 ## Estado
 
-Abierto. Decisión pendiente. **No se activa el cambio sin aprobación explícita.**
+Cerrado. Saúl decidió el 2026-11-25: **mantener Tauri como canal paralelo opt-in**. No se activa el cambio de default; la decisión puede reabrirse cuando Tauri incluya las funciones hoy deshabilitadas.
 
 Hoy Tauri es un **canal paralelo opt-in**. La app por defecto sigue siendo la Tk instalada:
 
@@ -27,7 +27,7 @@ El bloqueo para promoverla **no es técnico sino funcional y de negocio**:
 
 ## Decisión propuesta
 
-**Recomendación: NO activar Tauri como default hoy.** Mantener `indiesub.desktop` → Tk y publicar Tauri como segundo launcher opt-in. Activar recién cuando estén verdes el gate de uso real y los criterios C1–C8.
+**Decisión aceptada: NO activar Tauri como default.** Mantener `indiesub.desktop` → Tk y publicar Tauri como segundo launcher opt-in. Aunque C1–C8 están verdes y el rollback se ensayó en 11 ms, la config real se ignora y traducción, forced alignment, diccionario dinámico, reemplazos y rutas siguen deshabilitados en Tauri; el default se reevaluará cuando esas funciones estén disponibles.
 
 El gate de uso real, sin relajar los inmutables de seguridad, es:
 
@@ -146,12 +146,13 @@ Criterios de ejecución obligatoria antes de tocar el launcher:
 
 ## Falta
 
-1. Hecho: C1 quedó verde con allowlist opt-in, generación real y paridad `2/2` (`diff=0`). Falta decidir si esa allowlist se usa en la app diaria; NO activar default sin OK explícito.
-2. Hechos: C2 declarado fuera de alcance y C3 definido como `.desktop` + CLI. Ninguno activado todavía.
+1. Hecho y decidido: default **no se activa**; se mantiene el canal paralelo opt-in. La allowlist C1 queda cerrada por defecto en Tauri y no se adopta como política de la app diaria.
+2. Hechos: C2 declarado fuera de alcance y C3 definido como `.desktop` + CLI, sin activar.
 3. Ya no es pendiente: C3 quedó definido arriba.
-4. Hechos: copia del rollback a `/home` y backups de `indiesub.desktop`, `~/.local/bin/subs-now` y `subtitulos_config.json`. Falta el resto del gate antes del switch.
-5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Falta decidir si se versiona también `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
-6. Artefacto confirmado por Saúl el 2026-11-25: **AppImage release** (sha256 `a663817c9dc4107710e5a952da6489bbb0026bcf41415c0d13e1d774d9fa7980`). Instalado en `~/.local/share/Subs-Now-Tauri/`; launcher opt-in `~/.local/share/applications/subs-now-tauri-spike.desktop` validado con nombre, icono y `StartupWMClass=subs-now-spike`; smoke bajo Xvfb OK. C8 pasó antes y después de la instalación; falta re-ejecutarlo tras el switch real si se activa default.
-7. Hecho: rollback ensayado y cronometrado antes del primer cambio de `Exec` (restore 11 ms, hashes idénticos, launcher Tk restaurado). Falta el switch real si se decide activar default.
-8. C7 cerrado con `xvfb-run` + binario release: captura real verificada en `/tmp/opencode/c7_xvfb_real.png`. Sigue pendiente sólo probar `POST /reconectar` cuando Resolve se abre después de la app.
+4. Hechos: copia del rollback a `/home` y backups de los tres archivos; no hace falta switch real porque la decisión fue mantener Tk.
+5. Hecho: commits `4668a24` / `0d4de34` y tags `subs-tauri-fase3-20261125` / `subs-tauri-c2c3-20261125`. Sigue pendiente decidir si se versiona `subs/spike-tauri/` (hoy untracked, fuera del commit acotado).
+6. Artefacto confirmado e instalado: AppImage release `a663817c…7980` en `~/.local/share/Subs-Now-Tauri/`, launcher opt-in validado, smoke bajo Xvfb OK y C8 verde antes y después de la instalación.
+7. Hecho: rollback ensayado y cronometrado (restore 11 ms, hashes idénticos, launcher Tk restaurado). No se ejecutó switch real porque la decisión fue opt-in.
+8. C7 cerrado con `xvfb-run` + binario release: captura real en `/tmp/opencode/c7_xvfb_real.png`. Sigue pendiente probar `POST /reconectar` cuando Resolve se abre después de la app.
 9. Aceptar o resolver que no hay cancelación real del job: al cerrar la app muere el worker y se pierde el trabajo en curso.
+10. Para reabrir el default hace falta que Tauri incluya traducción, forced alignment, diccionario dinámico, reemplazos y rutas de guion/SRT/TXT; hoy la config real se ignora.
