@@ -251,7 +251,12 @@ button.primary, .panel-entregar-acciones button { height: 48px; min-height: 48px
   .panel-preparar, .panel-entregar { overflow: visible; }
   .panel-cuerpo, .panel-entregar-cuerpo { overflow: visible; }
   .panel-entregar-cuerpo { display: block; }
-  .panel-entregar-acciones { flex: none; }
+  .panel-entregar-acciones {
+    flex: none; position: sticky; bottom: 0; z-index: 6;
+    padding-bottom: 24px;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, .42);
+  }
+  .bloque-codigo { max-height: 140px; }
 }
 @media (max-width: 760px) {
   .opciones-grid { grid-template-columns: 1fr; }

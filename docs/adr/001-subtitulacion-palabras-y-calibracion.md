@@ -227,4 +227,4 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
 
 - Contexto: la app Tk admite `.txt/.docx/.odt` como guion, pero la config real trae una ruta ajena al sandbox. Copiarla a Tauri saltaría los inmutables.
 - Decisión: el usuario elige el archivo con un diálogo nativo (`zenity`) invocado desde Rust sin parámetros de ruta; el bridge valida y copia dentro de `state/importados/` y entrega un handle opaco; el worker resuelve ese handle a la copia aislada. Nunca se persiste la ruta ni el handle; se libera al terminar el job.
-- Consecuencia: 37/37 tests, 12/12 SRT + 12/12 TXT + 2/2 guion byte-a-byte; AppImage `0ff44207…f772`; config real y default Tk intactos. Sigue sin habilitarse traducción, forced alignment, diccionario y aplicación en timeline.
+- Consecuencia: 37/37 tests, 12/12 SRT + 12/12 TXT + 2/2 guion byte-a-byte; AppImage `e91eab2f…55a9f` (acciones de entrega sticky al apilar); config real y default Tk intactos. Sigue sin habilitarse traducción, forced alignment, diccionario y aplicación en timeline.
