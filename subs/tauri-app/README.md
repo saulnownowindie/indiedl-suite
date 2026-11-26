@@ -14,9 +14,9 @@ producción con rutas XDG, recursos empaquetados y arranque tolerante a fallos.
 - ✅ Fase 1 «todo visible»: las opciones seguras se editan y se guardan en `opciones.json` del XDG propio (`GET/POST /opciones`). Las que escriben/usan red/leen archivos del usuario siguen visibles pero deshabilitadas.
 - ✅ **Paridad byte-a-byte verificada** en 12 familias (`tests/harness_paridad.py`): `base`, 1/2/3/4 palabras, duración mínima 0 y 1.2 s, sin cuantización, sin gramática, offset/deriva, `rango=inout` e `idioma=auto`. Harness: `python tests/harness_paridad.py matriz`.
 - ✅ Rust genera un token de 32 bytes y lo envía al bridge **por stdin** (nunca por argv, disco ni WebView).
-- ✅ Bridge en `127.0.0.1` con puerto efímero, `Host` y token validados, sin CORS, `Cache-Control: no-store`; whitelist de `GET`, `POST /opciones`, `POST /reconectar` y `POST /generar`.
+- ✅ Bridge en `127.0.0.1` con puerto efímero, `Host` y token validados, sin CORS, `Cache-Control: no-store`; whitelist de `GET`, `POST /opciones`, `POST /reconectar`, `POST /generar` y `POST /cancelar`.
 - ✅ Worker Python hijo es el único que importa `subtitulos`, con config/log/caché/lock redirigidos al XDG propio y `DISPLAY=""`/`WAYLAND_DISPLAY=""`; el protocolo JSON va por un fd duplicado, separado de los `print` del motor. El logger del worker se rota a 1 MB.
-- ✅ Diez comandos expuestos: `health`, `config`, `opciones`, `actualizar_opciones`, `timeline`, `pistas`, `plantillas`, `reconectar`, `generar`, `generar_estado`. Todos son `#[tauri::command(async)]`.
+- ✅ Once comandos expuestos: `health`, `config`, `opciones`, `actualizar_opciones`, `timeline`, `pistas`, `plantillas`, `reconectar`, `generar`, `generar_estado`, `cancelar`. Todos son `#[tauri::command(async)]`.
 - ✅ Generación **asíncrona** (`solo_srt=True`, `plantilla=None`): escribe sólo `app_local_data_dir()/salida/generado_prueba.srt`, sin guardar config ni tocar la timeline; exige proyecto `Subs Now Spike Prueba` y timeline `Spike Test`.
 - ✅ Rust resuelve Python con `SUBS_SPIKE_PYTHON` → venv instalado → `python3` del PATH, usa `resource_dir()` para los scripts y muestra `startup_error` en el chip si el bridge no arranca.
 - ✅ Ningún path, traceback ni `default=str` llega al WebView: `_salir()` sanitiza todo el payload, incluido `result`.
@@ -42,6 +42,30 @@ se normaliza a `todo`), sin traducción ni forced alignment. `idioma` usa el
 mismo vocabulario que Python (`auto`, `es`, …) y `intercalado_delim` default
 `*`. `reconectar` reinicia el worker si Resolve se
 abrió después de arrancar la app.
+
+## Cancelación del job
+
+- `POST /cancelar` (comando Rust `cancelar`, botón «Cancelar generación»)
+  señala `_cancelar_job`, llama a `motor.cerrar_procesos()` para terminar
+  ffmpeg/ffprobe registrados y devuelve `{"estado":"cancelando"}` en <1 s.
+  **Nunca reinicia el worker ni toca Resolve**: `bridge._llamworker(...,
+  reiniciar=False)`.
+- El estado pasa `corriendo → cancelando → cancelado`. Los estados terminales
+  son inmutables: un cancel tardío devuelve 409 `job_no_activo` y no sobrescribe
+  un `listo`. El SRT parcial se borra (misma regla que la app Tk: «lo ya
+  generado no se guarda»); los `.bak` del motor no se tocan.
+- El flag del motor se limpia al iniciar cada job, así que se puede relanzar
+  otra generación en la misma sesión. `TMPDIR` apunta al `runtime/` aislado y
+  el worker arranca en grupo de proceso propio: al matarlo se mata también
+  cualquier ffmpeg huérfano.
+- `GET /cancelar` y los demás verbos devuelven 405; sin job, 409; token malo,
+  401. `generar_estado` sigue proyectando sólo `{id, estado, progreso, mensaje,
+  error}` sanitizados.
+- Límite conocido: **cerrar la app durante un job sigue siendo kill**, no
+  cancelación cooperativa (no se promete lo contrario). El motor original tiene
+  fallback a `~/Documents` si falla su escritura atómica; el spike lo mitiga
+  con preflight, `TMPDIR` aislado y postcondición, pero no modifica ese
+  comportamiento del motor.
 
 **C2 — config real (2026-11-25):** no se migra. Quince claves quedan fijas por
 diseño: `srt`, `guion`, `subs`, `txt`, `comparar`, `solo_srt`, `traducir`,

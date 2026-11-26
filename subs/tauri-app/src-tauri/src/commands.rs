@@ -151,3 +151,9 @@ pub async fn generar(state: State<'_, BridgeState>) -> Result<Value, String> {
 pub async fn generar_estado(state: State<'_, BridgeState>) -> Result<Value, String> {
     get(&state, "/generar_estado").await
 }
+
+/// Pide cancelación cooperativa; el worker NO se reinicia ni mata a Resolve.
+#[tauri::command(async)]
+pub async fn cancelar(state: State<'_, BridgeState>) -> Result<Value, String> {
+    post(&state, "/cancelar", None).await
+}

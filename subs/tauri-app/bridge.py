@@ -4,7 +4,8 @@
 - Escucha únicamente en 127.0.0.1.
 - Whitelist: GET /health|/config|/opciones|/timeline|/pistas|/plantillas|/generar_estado
   y POST /opciones (sólo memoria del worker), /reconectar (reinicia el worker
-  para volver a enlazar Resolve) y /generar (escribe el SRT de prueba).
+  para volver a enlazar Resolve), /generar (escribe el SRT de prueba) y
+  /cancelar (cancelación cooperativa; NUNCA reinicia el worker).
   Cualquier otro método o path devuelve 405/404.
 - Token: se lee por stdin (lo genera Rust). Nunca por argv, disco ni WebView.
   Sin stdin se genera uno efímero en memoria (sólo para pruebas locales).
@@ -20,6 +21,7 @@ import os
 import re
 import secrets
 import select
+import signal
 import subprocess
 import sys
 import threading
@@ -31,8 +33,12 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent
 RUNTIME = Path(os.environ.get("SUBS_SPIKE_RUNTIME_DIR") or APP / "runtime")
 STATE_DIR = Path(os.environ.get("SUBS_SPIKE_STATE_DIR") or RUNTIME / "state")
+SALIDA_DIR = Path(os.environ.get("SUBS_SPIKE_SALIDA_DIR") or STATE_DIR / "salida")
+TMP_DIR = RUNTIME / "tmp"
 RUNTIME.mkdir(parents=True, exist_ok=True)
 STATE_DIR.mkdir(parents=True, exist_ok=True)
+SALIDA_DIR.mkdir(parents=True, exist_ok=True)
+TMP_DIR.mkdir(parents=True, exist_ok=True)
 LOG_FILE = STATE_DIR / "bridge-worker.log"
 _log_worker = None
 
@@ -52,6 +58,7 @@ METODOS = {
 POST_METODOS = {
     "/opciones": "opciones_actualizar",
     "/generar": "generar_iniciar",
+    "/cancelar": "generar_cancelar",
 }
 LIMITE_BODY = 64 * 1024
 
@@ -74,6 +81,8 @@ TOKEN = _leer_token()
 _entorno = os.environ.copy()
 _entorno["DISPLAY"] = ""
 _entorno["WAYLAND_DISPLAY"] = ""
+# El motor usa tempfile sin dir; lo confinamos al runtime aislado.
+_entorno["TMPDIR"] = str(TMP_DIR)
 _worker = None
 _worker_lock = threading.Lock()
 _contador = 0
@@ -98,12 +107,13 @@ def _esperar_listo(proc):
 
 
 def _limpiar_temporales():
-    """Si el bridge murió a mitad de generación, quedan .tmp en runtime/."""
-    for tmp in RUNTIME.glob(".indie-*.tmp"):
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+    """Limpia `.indie-*.tmp` en salida/, tmp/ y runtime/ al arrancar."""
+    for carpeta in (SALIDA_DIR, TMP_DIR, RUNTIME):
+        for tmp in carpeta.glob(".indie-*.tmp"):
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _abrir_log():
@@ -133,6 +143,7 @@ def _iniciar_worker():
         env=_entorno,
         text=True,
         bufsize=1,
+        start_new_session=True,  # grupo propio: al matar el worker mueren sus ffmpeg
     )
     threading.Thread(target=_esperar_listo, args=(_worker,), daemon=True).start()
 
@@ -140,12 +151,27 @@ def _iniciar_worker():
 _iniciar_worker()
 
 
+def _matar_grupo(proc, senal):
+    """Mata al worker y a sus hijos (ffmpeg/ffprobe) sin tocar a Resolve."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), senal)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.send_signal(senal)
+        except Exception:
+            pass
+
+
 def _reiniciar_worker():
     global _worker
     if _worker is not None and _worker.poll() is None:
+        _matar_grupo(_worker, signal.SIGTERM)
         try:
-            _worker.kill()
             _worker.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            _matar_grupo(_worker, signal.SIGKILL)
         except Exception:
             pass
     _iniciar_worker()
@@ -166,15 +192,16 @@ def _reconectar():
         }
 
 
-def _llamworker(metodo: str, params=None):
-    """Devuelve (ok, payload). Serializa requests y valida el id de respuesta:
-    una línea tardía de un request expirado nunca se sirve como propia."""
+def _llamworker(metodo: str, params=None, reiniciar=True):
+    """Devuelve (ok, payload). Serializa requests y valida el id de respuesta.
+    `/cancelar` pasa `reiniciar=False`: matar el worker perdería el job."""
     global _contador
     with _worker_lock:
         if _worker is None or _worker.poll() is not None:
             _iniciar_worker()
         if not _listo.wait(ESPERA_ARRANQUE_S):
-            _reiniciar_worker()
+            if reiniciar:
+                _reiniciar_worker()
             return False, {
                 "code": "worker_no_listo",
                 "message": "el motor no terminó de cargar",
@@ -189,7 +216,8 @@ def _llamworker(metodo: str, params=None):
             while True:
                 restante = vencimiento - time.monotonic()
                 if restante <= 0:
-                    _reiniciar_worker()
+                    if reiniciar:
+                        _reiniciar_worker()
                     return False, {
                         "code": "worker_timeout",
                         "message": f"{metodo} tardó más de {ESPERA_WORKER_S}s",
@@ -199,7 +227,8 @@ def _llamworker(metodo: str, params=None):
                     continue
                 linea = _worker.stdout.readline()
                 if not linea:
-                    _reiniciar_worker()
+                    if reiniciar:
+                        _reiniciar_worker()
                     return False, {
                         "code": "worker_caido",
                         "message": "worker cerró stdout",
@@ -212,7 +241,8 @@ def _llamworker(metodo: str, params=None):
                     continue  # respuesta tardía de otro request
                 break
         except Exception as exc:
-            _reiniciar_worker()
+            if reiniciar:
+                _reiniciar_worker()
             return False, {
                 "code": type(exc).__name__,
                 "message": str(exc)[:300],
@@ -245,7 +275,9 @@ def _sanitizar_objeto(valor):
 
 def _estado_error(payload: dict) -> int:
     codigo = str(payload.get("code") or "")
-    if codigo == "job_en_curso" or "job_en_curso" in str(payload.get("message") or ""):
+    if codigo in {"job_en_curso", "job_no_activo", "job_ya_terminado"} or (
+        "job_en_curso" in str(payload.get("message") or "")
+    ):
         return 409
     if codigo in {"ValueError", "KeyError", "TypeError"}:
         return 400
@@ -303,6 +335,9 @@ class Manejador(BaseHTTPRequestHandler):
                 },
             )
             return
+        if ruta == "/cancelar":
+            self._no_permitido()
+            return
         metodo = METODOS.get(ruta)
         if metodo is None:
             self._salir(404, {"code": "no_encontrado", "message": ruta})
@@ -359,6 +394,20 @@ class Manejador(BaseHTTPRequestHandler):
                     },
                 )
             return
+        if ruta == "/cancelar":
+            self._descartar_cuerpo()
+            ok, payload = _llamworker("generar_cancelar", None, reiniciar=False)
+            if ok:
+                self._salir(200, {"ok": True, "result": payload})
+            else:
+                self._salir(
+                    _estado_error(payload),
+                    {
+                        "code": payload.get("code", "error"),
+                        "message": _sanitizar(payload.get("message")),
+                    },
+                )
+            return
         metodo = POST_METODOS.get(ruta)
         if metodo is None:
             self._descartar_cuerpo()
@@ -404,7 +453,7 @@ class Manejador(BaseHTTPRequestHandler):
             405,
             {
                 "code": "metodo_no_permitido",
-                "message": "sólo GET y POST /opciones|/generar",
+                "message": "sólo GET y POST /opciones|/generar|/cancelar",
             },
         )
 
@@ -435,11 +484,11 @@ def main():
     finally:
         servidor.server_close()
         if _worker is not None and _worker.poll() is None:
-            _worker.terminate()
+            _matar_grupo(_worker, signal.SIGTERM)
             try:
                 _worker.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                _worker.kill()
+                _matar_grupo(_worker, signal.SIGKILL)
 
 
 if __name__ == "__main__":

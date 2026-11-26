@@ -134,3 +134,35 @@ serialización con `default=str`, paths en respuestas y dependencia de
 - La config real queda con el mismo sha256; ningún SRT del usuario se toca.
 - Queda para un ticket separado decidir si Tauri pasa a ser la app default.
   No se commitea ni se toca `.git/` sin permiso explícito.
+
+### Anexo: cancelación cooperativa del job (2026-11-25)
+
+#### Contexto
+El spike permitía generar SRT en un proyecto de prueba pero no cancelar: cerrar
+la app mataba al worker y el trabajo se perdía sin estado. El motor Python ya
+tiene `_cancelar_procesos` y `cerrar_procesos()`, pero el worker lo llamaba
+directo a `generar()`, así que el flag quedaba activo para siempre.
+
+#### Decisión
+- `POST /cancelar` (comando Rust `cancelar`, botón «Cancelar generación»)
+  señala un Event propio, llama a `motor.cerrar_procesos()` y devuelve
+  `cancelando` en <1 s. El worker NO se reinicia (`reiniciar=False`) y el bridge
+  sigue respondiendo `generar_estado`.
+- El flag del motor se limpia al iniciar cada job, bajo `_trabajo_lock`, antes
+  de `start()`. Así un cancel no envenena la siguiente generación.
+- Los estados terminales son inmutables: `corriendo → cancelando → cancelado`;
+  un cancel tardío devuelve 409 `job_no_activo` y nunca sobrescribe `listo`.
+  Si se canceló, el SRT parcial se borra; los `.bak` del motor no se tocan.
+- `TMPDIR` se fija al `runtime/` aislado y el worker arranca con grupo de
+  proceso propio, para no dejar ffmpeg/ffprobe huérfanos al matarlo.
+- `generar_estado` mantiene su superficie sanitizada de cinco claves. El
+  bridge mapea `job_no_activo` a 409 y `GET/PUT /cancelar` a 405.
+
+#### Consecuencia
+- 29/29 tests y paridad 12/12 byte-a-byte siguen verdes; `py_compile`,
+  `node --check` y `cargo check` OK.
+- Límite aceptado: cerrar la app durante un job continúa siendo kill, no
+  cancelación cooperativa. El fallback del motor a `~/Documents` no se modifica;
+  se mitiga con preflight, `TMPDIR` aislado y postcondición.
+- La config real queda con sha256 `084fb92c…2611` y ningún SRT del usuario se
+  toca. El default sigue siendo Tk.

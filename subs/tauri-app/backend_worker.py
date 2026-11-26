@@ -379,7 +379,7 @@ class ReadOnlyBackend:
         if desconocidas:
             raise ValueError(f"opciones no permitidas: {', '.join(desconocidas)}")
         with _trabajo_lock:
-            if _trabajo.get("estado") == "corriendo":
+            if _trabajo.get("estado") in {"corriendo", "cancelando"}:
                 raise RuntimeError(
                     "job_en_curso: no se pueden cambiar opciones mientras genera"
                 )
@@ -554,6 +554,29 @@ class ReadOnlyBackend:
 
 _trabajo = {"id": 0, "estado": "sin_iniciar"}
 _trabajo_lock = threading.Lock()
+# Cancelación cooperativa: nunca matamos el worker ni a Resolve. El hilo del
+# motor se desenrolla por su propio Event y por `_cancelar_job`.
+_cancelar_job = threading.Event()
+_hilo_generacion = None
+JOIN_CANCEL_S = 2.0
+
+
+class ErrorJob(RuntimeError):
+    """Error de protocolo con código estable para el bridge (409, etc.)."""
+
+    def __init__(self, mensaje, codigo):
+        super().__init__(mensaje)
+        self.codigo = codigo
+
+
+def _limpiar_temporales_job():
+    """Sólo temporales `.indie-*.tmp` del spike; nunca un SRT generado."""
+    for carpeta in (SALIDA_DIR, RUNTIME):
+        for temporal in carpeta.glob(".indie-*.tmp"):
+            try:
+                temporal.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _snapshot_durante_generacion():
@@ -566,12 +589,16 @@ def _snapshot_durante_generacion():
 
 def _ejecutar_generacion(ident, cfg, entrada_id):
     def progreso(pct, mensaje=""):
+        # Acelerador: si el usuario ya pidió cancelar, no seguimos avanzando.
+        if _cancelar_job.is_set():
+            raise ErrorJob("Generación cancelada.", "job_cancelado")
         with _trabajo_lock:
-            if _trabajo.get("id") == ident:
+            if _trabajo.get("id") == ident and not _cancelar_job.is_set():
                 _trabajo["progreso"] = int(pct or 0)
                 _trabajo["mensaje"] = str(mensaje)[:400]
 
     destino = Path(cfg["srt"])
+    existia = destino.exists()
     try:
         # Preflight: si el directorio aislado no permite escribir, el motor
         # caería a ~/Documents. No llamamos a generar en ese caso.
@@ -595,31 +622,100 @@ def _ejecutar_generacion(ident, cfg, entrada_id):
             raise RuntimeError("La salida quedó fuera del entorno aislado.")
     except Exception as exc:
         with _trabajo_lock:
+            if _trabajo.get("id") != ident:
+                return
             ultimo = _trabajo.get("mensaje", "")
-            _trabajo.update(
-                estado="error",
-                error=f"{type(exc).__name__}: {exc}"[:400],
-                detalle=traceback.format_exc()[-400:],
-                mensaje=ultimo or f"Error: {exc}"[:400],
-            )
+            cancelado = _cancelar_job.is_set() or "Proceso cancelado" in str(exc)
+            if cancelado:
+                _trabajo.update(
+                    estado="cancelado",
+                    progreso=int(_trabajo.get("progreso") or 0),
+                    mensaje="Cancelado por el usuario.",
+                    error=None,
+                    resultado=None,
+                    snapshot=None,
+                )
+            else:
+                _trabajo.update(
+                    estado="error",
+                    error=f"{type(exc).__name__}: {exc}"[:400],
+                    detalle=traceback.format_exc()[-400:],
+                    mensaje=ultimo or f"Error: {exc}"[:400],
+                )
     else:
         with _trabajo_lock:
+            if _trabajo.get("id") != ident:
+                return
+            if _cancelar_job.is_set():
+                _trabajo.update(
+                    estado="cancelado",
+                    progreso=int(_trabajo.get("progreso") or 0),
+                    mensaje="Cancelado por el usuario.",
+                    error=None,
+                    resultado=None,
+                    snapshot=None,
+                )
+            else:
+                _trabajo.update(
+                    estado="listo",
+                    progreso=100,
+                    resultado={
+                        "srt": destino.name,
+                        "mensaje": _trabajo.get("mensaje", ""),
+                    },
+                    error=None,
+                )
+    finally:
+        # Si se canceló, lo ya generado no se guarda (misma regla que la app Tk).
+        if _cancelar_job.is_set() and not existia:
+            try:
+                destino.unlink(missing_ok=True)
+            except OSError:
+                pass
+        _limpiar_temporales_job()
+        with _trabajo_lock:
+            if (
+                _trabajo.get("id") == ident
+                and _cancelar_job.is_set()
+                and _trabajo.get("estado")
+                in {"corriendo", "cancelando", "listo", "error"}
+            ):
+                _trabajo.update(
+                    estado="cancelado",
+                    progreso=int(_trabajo.get("progreso") or 0),
+                    mensaje="Cancelado por el usuario.",
+                    error=None,
+                    resultado=None,
+                    snapshot=None,
+                )
+
+
+def _reap_cancelacion(ident, hilo):
+    hilo.join(timeout=JOIN_CANCEL_S)
+    if hilo.is_alive():
+        print(
+            "cancelación: el hilo del motor sigue activo tras el join",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    with _trabajo_lock:
+        if _trabajo.get("id") == ident:
             _trabajo.update(
-                estado="listo",
-                progreso=100,
-                resultado={
-                    "srt": destino.name,
-                    "mensaje": _trabajo.get("mensaje", ""),
-                },
+                estado="cancelado",
+                mensaje="Cancelado por el usuario.",
                 error=None,
+                resultado=None,
+                snapshot=None,
             )
 
 
 class _Generador(ReadOnlyBackend):
     @_sin_ruido
     def generar_iniciar(self):
+        global _hilo_generacion
         with _trabajo_lock:
-            if _trabajo.get("estado") == "corriendo":
+            if _trabajo.get("estado") in {"corriendo", "cancelando"}:
                 return {"job": _trabajo["id"], "ya_corriendo": True}
         # Verificar y capturar el snapshot FUERA del lock: Resolve puede tardar
         # segundos y un `generar_estado` concurrente no debe bloquearse.
@@ -630,7 +726,7 @@ class _Generador(ReadOnlyBackend):
         }
         cfg = self._cfg_generacion(entrada)
         with _trabajo_lock:
-            if _trabajo.get("estado") == "corriendo":
+            if _trabajo.get("estado") in {"corriendo", "cancelando"}:
                 return {"job": _trabajo["id"], "ya_corriendo": True}
             ident = int(_trabajo.get("id") or 0) + 1
             _trabajo.clear()
@@ -643,10 +739,45 @@ class _Generador(ReadOnlyBackend):
                 error=None,
                 snapshot=snapshot,
             )
-        threading.Thread(
-            target=_ejecutar_generacion, args=(ident, cfg, entrada.id), daemon=True
-        ).start()
+            # Clear ANTES de start(): si se hiciera dentro del hilo, un cancel
+            # inmediato podría ser borrado por el clear.
+            _cancelar_job.clear()
+            if motor is not None:
+                try:
+                    motor._cancelar_procesos.clear()
+                except Exception:
+                    pass
+            _hilo_generacion = threading.Thread(
+                target=_ejecutar_generacion, args=(ident, cfg, entrada.id), daemon=True
+            )
+            _hilo_generacion.start()
         return {"job": ident, "ya_corriendo": False}
+
+    @_sin_ruido
+    def generar_cancelar(self):
+        global _hilo_generacion
+        with _trabajo_lock:
+            ident = int(_trabajo.get("id") or 0)
+            hilo = _hilo_generacion
+            if (
+                _trabajo.get("estado") != "corriendo"
+                or hilo is None
+                or not hilo.is_alive()
+            ):
+                raise ErrorJob("no hay generación en curso", "job_no_activo")
+            _cancelar_job.set()
+            if motor is not None:
+                try:
+                    motor.cerrar_procesos()
+                except Exception:
+                    pass
+            _trabajo.update(estado="cancelando", mensaje="Cancelando…")
+        # join acotado fuera del loop de protocolo: el worker sigue respondiendo
+        # `generar_estado` mientras el hilo del motor se desenrolla.
+        threading.Thread(
+            target=_reap_cancelacion, args=(ident, hilo), daemon=True
+        ).start()
+        return {"job": ident, "estado": "cancelando", "cancelado": True}
 
     def generar_estado(self):
         with _trabajo_lock:
@@ -672,6 +803,7 @@ METODOS = {
     "plantillas": "plantillas",
     "generar_iniciar": "generar_iniciar",
     "generar_estado": "generar_estado",
+    "generar_cancelar": "generar_cancelar",
 }
 
 
@@ -714,7 +846,7 @@ def main():
                 {
                     "id": ident,
                     "error": {
-                        "code": type(exc).__name__,
+                        "code": getattr(exc, "codigo", type(exc).__name__),
                         "message": str(exc)[:400],
                     },
                 }

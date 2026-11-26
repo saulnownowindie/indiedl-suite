@@ -276,6 +276,12 @@ const INTERVALO_POLL = 600;
 const LIMITE_POLL = 180000;
 let temporizadorGenerar = null;
 
+function pintarBotones(estadoJob) {
+  const ocupado = estadoJob === "corriendo" || estadoJob === "cancelando";
+  $("btn-generar").disabled = ocupado;
+  $("btn-cancelar").disabled = estadoJob !== "corriendo";
+}
+
 function mostrarProgreso(datos) {
   const estadoJob = datos?.estado || "sin_iniciar";
   const pct = Math.max(0, Math.min(100, numero(datos?.progreso)));
@@ -287,6 +293,7 @@ function mostrarProgreso(datos) {
   barra.style.width = `${pct}%`;
   medidor.setAttribute("role", "progressbar");
   medidor.setAttribute("aria-valuenow", String(pct));
+  pintarBotones(estadoJob);
   return estadoJob;
 }
 
@@ -296,6 +303,7 @@ function limpiarPoll() {
     temporizadorGenerar = null;
   }
   $("btn-generar").disabled = false;
+  $("btn-cancelar").disabled = true;
 }
 
 function fallarGenerar(mensaje) {
@@ -321,6 +329,15 @@ async function sondearGenerar(inicioMs) {
       $("resultado-generar").hidden = false;
       return;
     }
+    if (estadoJob === "cancelado") {
+      limpiarPoll();
+      $("progreso-texto").textContent = "Generación cancelada.";
+      $("medidor").hidden = true;
+      $("barra").style.width = "0%";
+      $("error-generar").hidden = true;
+      $("resultado-generar").hidden = true;
+      return;
+    }
     if (estadoJob === "error") {
       fallarGenerar(datos?.error || "Error desconocido durante la generación.");
       return;
@@ -344,9 +361,26 @@ $("btn-generar").addEventListener("click", async () => {
     } else {
       $("progreso-texto").textContent = `Job ${inicio?.job ?? "?"} iniciado.`;
     }
+    $("btn-cancelar").disabled = false;
     sondearGenerar(Date.now());
   } catch (error) {
     fallarGenerar(mensajeError(error));
+  }
+});
+
+$("btn-cancelar").addEventListener("click", async () => {
+  $("btn-cancelar").disabled = true;  // anti doble click
+  try {
+    await invocar("cancelar");
+    $("progreso-texto").textContent = "Cancelando…";
+    pintarBotones("cancelando");
+  } catch (error) {
+    const mensaje = mensajeError(error);
+    if (mensaje.includes("job_no_activo")) {
+      $("progreso-texto").textContent = "No hay un job en curso para cancelar.";
+    } else {
+      fallarGenerar(mensaje);
+    }
   }
 });
 

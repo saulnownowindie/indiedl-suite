@@ -113,6 +113,27 @@ class GatesTests(unittest.TestCase):
                 for clave in prohibidas:
                     self.assertNotIn(clave, publicas["result"], clave)
 
+                # Cancelar sin job es conflicto de negocio, no fallo del worker.
+                pid_antes = pedir("GET", "/health")[1]["pid"]
+                estado, cuerpo = pedir("POST", "/cancelar", {})
+                self.assertEqual(estado, 409, cuerpo)
+                self.assertEqual(cuerpo["code"], "job_no_activo")
+                estado, cuerpo = pedir("GET", "/cancelar")
+                self.assertEqual(estado, 405, cuerpo)
+                estado, cuerpo = pedir("PUT", "/cancelar", {})
+                self.assertEqual(estado, 405, cuerpo)
+                self.assertEqual(pedir("GET", "/health")[1]["pid"], pid_antes)
+
+                req = urllib.request.Request(
+                    base_url + "/cancelar",
+                    data=b"{}",
+                    headers={"Host": f"127.0.0.1:{puerto}", "X-Subs-Token": "malo"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=15)
+                self.assertEqual(ctx.exception.code, 401)
+
                 self.assertTrue(dirs["RUNTIME"].is_dir())
             finally:
                 proc.terminate()

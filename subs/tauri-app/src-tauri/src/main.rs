@@ -12,8 +12,8 @@ use std::process::{Child, Command, Stdio};
 use tauri::Manager;
 
 use commands::{
-    actualizar_opciones, config, generar, generar_estado, health, opciones, pistas, plantillas,
-    reconectar, timeline, BridgeState,
+    actualizar_opciones, cancelar, config, generar, generar_estado, health, opciones, pistas,
+    plantillas, reconectar, timeline, BridgeState,
 };
 
 /// Mata el bridge al salir. El bridge, a su vez, cierra su worker al morir;
@@ -198,7 +198,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             plantillas,
             reconectar,
             generar,
-            generar_estado
+            generar_estado,
+            cancelar
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Subs Now · Spike");
