@@ -187,3 +187,20 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
   aislado, ejecuta `_up_/bridge.py` y `_up_/backend_worker.py`; el log registra
   `GET /health`, `/opciones`, `/plantillas`, `/timeline` y `/pistas` con 200.
   29/29 tests y `cargo check` OK; config real y default Tk intactos.
+
+### Anexo: rediseño de acabado (2026-11-25)
+
+- Contexto: la ventana parecía una demo: pestañas decorativas, numerales,
+  iconos SVG, etiquetas «fase 2» y la palabra «Spike» en título y launcher.
+- Decisión: dos paneles honestos, **Preparar** (entrada, motor y texto) y
+  **Entregar** (resumen, progreso y botones); sin controles inertes, sin
+  pestañas y sin prometer capacidades aún no verificadas. Se conservan los IDs
+  y `data-clave` que usa `app.js`, se elimina el `unsafe-inline` de la CSP y se
+  renombra el producto visible a «Subs Now · Subtitulación» (el identifier XDG
+  queda por compatibilidad).
+- Consecuencia: revisión ciega #14 aprobada en 8 tamaños sin P0/P1; el P2 de
+  contraste del detalle de pistas se corrigió. AppImage `a2ace075…865c7`
+  instalado con backup; smoke real bajo Xvfb muestra la ventana y los cinco
+  endpoints con 200. Las capacidades que faltan (traducción, forced alignment,
+  diccionario, rutas y aplicación en timeline) siguen sin habilitarse y el
+  default sigue siendo la app Tk.

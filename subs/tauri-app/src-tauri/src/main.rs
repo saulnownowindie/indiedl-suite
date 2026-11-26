@@ -1,4 +1,4 @@
-//! Carcasa Tauri del spike de Subs-Now.
+//! Carcasa Tauri de Subs Now · Subtitulación.
 //! Genera el token, arranca el bridge Python como hijo y expone SOLO lectura.
 //! Ningún comando de Rust escribe config, SRT ni la timeline de Resolve.
 
@@ -250,7 +250,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cancelar
         ])
         .run(tauri::generate_context!())
-        .expect("error al iniciar Subs Now · Spike");
+        .expect("error al iniciar Subs Now · Subtitulación");
 
     Ok(())
 }

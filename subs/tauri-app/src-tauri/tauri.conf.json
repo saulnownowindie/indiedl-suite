@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Subs Now · Spike",
+  "productName": "Subs Now · Subtitulación",
   "version": "0.1.0",
   "identifier": "com.indienow.subsnow.spike",
   "build": {
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Subs Now · Spike",
+        "title": "Subs Now · Subtitulación",
         "width": 1280,
         "height": 800,
         "minWidth": 1200,
@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {
@@ -34,7 +34,7 @@
       "icons/128x128@2x.png",
       "icons/icon.png"
     ],
-    "shortDescription": "Spike de Subs-Now con Tauri y Rust",
-    "longDescription": "Carcasa de escritorio que consume el motor Python de Subs-Now como sidecar local de solo lectura."
+    "shortDescription": "Subs Now en Tauri y Rust",
+    "longDescription": "Aplicación de escritorio que consume el motor Python de Subs-Now como sidecar local; la configuración real queda intacta."
   }
 }

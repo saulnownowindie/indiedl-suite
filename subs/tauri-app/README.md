@@ -1,4 +1,4 @@
-# Subs Now · Spike Tauri
+# Subs Now · Subtitulación (Tauri)
 
 Migración v1 de la UI de Subs-Now a **Tauri 2 + Rust + JS plano**. El motor Python
 sigue intacto detrás de un bridge HTTP local: lectura de Resolve, opciones
@@ -10,8 +10,8 @@ producción con rutas XDG, recursos empaquetados y arranque tolerante a fallos.
 
 ## Estado actual
 
-- ✅ UI con 3 zonas (`01 Entrada · 02 Motor y texto · 03 Resolve y entrega`), paleta oscura del Indie Now Lead Finder sin ámbar, jerarquía tipográfica e iconos SVG.
-- ✅ Fase 1 «todo visible»: las opciones seguras se editan y se guardan en `opciones.json` del XDG propio (`GET/POST /opciones`). Las que escriben/usan red/leen archivos del usuario siguen visibles pero deshabilitadas.
+- ✅ UI de dos paneles: **Preparar** (proyecto, pistas, idioma, motor, texto, plantilla y estilos) y **Entregar** (resumen, progreso, `Generar SRT` y `Cancelar generación`). Paleta oscura del Indie Now Lead Finder, un solo acento ámbar en el punto/foco, sin pestañas ni controles falsos.
+- ✅ Fase 1 «todo visible»: las opciones seguras se editan y se guardan en `opciones.json` del XDG propio (`GET/POST /opciones`). Las capacidades aún no verificadas no se anuncian como disponibles: no hay fieldsets falsos ni etiquetas «fase 2».
 - ✅ **Paridad byte-a-byte verificada** en 12 familias (`tests/harness_paridad.py`): `base`, 1/2/3/4 palabras, duración mínima 0 y 1.2 s, sin cuantización, sin gramática, offset/deriva, `rango=inout` e `idioma=auto`. Harness: `python tests/harness_paridad.py matriz`.
 - ✅ Rust genera un token de 32 bytes y lo envía al bridge **por stdin** (nunca por argv, disco ni WebView).
 - ✅ Bridge en `127.0.0.1` con puerto efímero, `Host` y token validados, sin CORS, `Cache-Control: no-store`; whitelist de `GET`, `POST /opciones`, `POST /reconectar`, `POST /generar` y `POST /cancelar`.

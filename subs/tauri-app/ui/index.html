@@ -3,285 +3,160 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Subs Now · Spike</title>
+    <title>Subs Now · Subtitulación</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <svg class="simbolos" aria-hidden="true">
-      <symbol id="i-fuente" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></symbol>
-      <symbol id="i-ajuste" viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M6.5 6.5l2 2m7 7 2 2m0-11-2 2m-7 7-2 2"/><circle cx="12" cy="12" r="3.2"/></symbol>
-      <symbol id="i-salida" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></symbol>
-      <symbol id="i-resolve" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 10v9"/></symbol>
-      <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5 16 12l-6 3.5z"/></symbol>
-      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
-      <symbol id="i-copiar" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
-      <symbol id="i-plantilla" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></symbol>
-      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
-      <symbol id="i-capas" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
-    </svg>
-
+    <a class="skip-link" href="#titulo-preparar">Saltar a la configuración</a>
+    <h1 class="sr-only">Subs Now · Subtitulación</h1>
     <header class="topbar">
       <div class="marca">
-        <span class="isotipo">in.</span>
+        <span class="isotipo">in<span class="punto">.</span></span>
         <span class="nombre-marca">Subs Now</span>
-        <span class="separador" aria-hidden="true"></span>
-        <span class="contexto">Proyecto de prueba · sin guardar configuración real</span>
       </div>
-      <nav class="nav-zonas" aria-label="Secciones">
-        <a href="#zona-a" aria-label="01 Entrada"><span class="nav-num">01</span><span class="nav-label">Entrada</span></a>
-        <a href="#zona-b" aria-label="02 Motor"><span class="nav-num">02</span><span class="nav-label">Motor</span></a>
-        <a href="#zona-c" aria-label="03 Entrega"><span class="nav-num">03</span><span class="nav-label">Entrega</span></a>
-      </nav>
-      <div class="barra-estado">
-        <span id="estado" class="chip">Conectando…</span>
-      </div>
+      <span id="estado" class="chip" role="status" aria-live="polite">Conectando…</span>
     </header>
 
     <main class="espacio">
-      <!-- COLUMNA A: ENTRADA -->
-      <section id="zona-a" class="panel zona zona--a" aria-label="Entrada">
-        <header class="zona-titulo">
-          <span class="numeral">01</span>
-          <span class="ico-badge"><svg class="ico" aria-hidden="true"><use href="#i-fuente"></use></svg></span>
-          <div>
-            <h2>Entrada</h2>
-            <p class="aux">Qué va a transcribir el motor.</p>
-          </div>
+      <section class="panel panel-preparar" aria-labelledby="titulo-preparar">
+        <header class="panel-titulo">
+          <h2 id="titulo-preparar">Preparar</h2>
+          <p class="aux">Todo lo que el motor va a usar.</p>
         </header>
 
-        <div class="campo-lleno">
-          <h3>Pistas de audio</h3>
-          <p class="aux">Marcá las pistas a transcribir. Se validan contra la timeline abierta.</p>
-          <div id="pistas" class="lista"><p class="aux">Cargando…</p></div>
-        </div>
-
-        <fieldset class="grupo">
-          <legend>Rango de timeline</legend>
-          <div class="segmented" id="sel-rango" role="group" aria-label="Rango de timeline">
-            <button type="button" class="activo" data-rango="todo">Todo</button>
-            <button type="button" data-rango="inout">In / Out</button>
-          </div>
-          <p class="aux">El spike genera con «Todo» hasta la fase 2.</p>
-        </fieldset>
-
-        <div class="grupo">
-          <label class="campo" for="idioma">Idioma del audio</label>
-          <select id="idioma" class="control">
-            <option value="auto">Auto (detectar)</option>
-            <option value="es">Español</option>
-            <option value="en">Inglés</option>
-            <option value="pt">Portugués</option>
-          </select>
-        </div>
-
-        <fieldset class="grupo" disabled>
-          <legend>Archivos (fase 2)</legend>
-          <label class="campo">Guion para corrección</label>
-          <div class="falso-archivo">Sin archivo</div>
-          <label class="campo">SRT / TXT de salida</label>
-          <div class="falso-archivo">Spike define la ruta</div>
-        </fieldset>
-
-        <button class="secondary ancho" id="btn-fuente">
-          <svg class="ico" aria-hidden="true"><use href="#i-resolve"></use></svg> Actualizar conexión y proyecto
-        </button>
-        <footer class="zona-pie"><span>01 · Entrada</span><span>spike · sin guardar</span></footer>
-      </section>
-
-      <!-- COLUMNA B: MOTOR Y TEXTO -->
-      <section id="zona-b" class="panel zona zona--b" aria-label="Motor y texto">
-        <header class="zona-titulo">
-          <span class="numeral">02</span>
-          <span class="ico-badge"><svg class="ico" aria-hidden="true"><use href="#i-ajuste"></use></svg></span>
-          <div>
-            <h2>Motor y texto</h2>
-            <p class="aux">Valores seguros en memoria; el resto se habilita con paridad.</p>
-          </div>
-        </header>
-
-        <div class="opciones-grid">
-          <div class="opcion">
-            <label for="cfg-usar_parakeet">Motor</label>
-            <select id="cfg-usar_parakeet" class="control" data-clave="usar_parakeet">
-              <option value="true">Parakeet</option>
-              <option value="false">Whisper</option>
-            </select>
-          </div>
-          <div class="opcion">
-            <label>Palabras por subtítulo</label>
-            <div class="segmented compacto" id="sel-palabras" role="group" aria-label="Palabras por subtítulo">
-              <button type="button" data-palabras="1">1</button>
-              <button type="button" data-palabras="2">2</button>
-              <button type="button" data-palabras="3">3</button>
-              <button type="button" data-palabras="4">4</button>
+        <div class="panel-cuerpo">
+          <section class="bloque" aria-labelledby="titulo-proyecto">
+            <h3 id="titulo-proyecto">Proyecto y pistas</h3>
+            <dl class="kv">
+              <div><dt>Proyecto</dt><dd class="dato" id="proyecto">—</dd></div>
+              <div><dt>Timeline</dt><dd class="dato" id="timeline">—</dd></div>
+              <div><dt>FPS</dt><dd class="mono" id="fps">—</dd></div>
+            </dl>
+            <button class="secondary ancho" id="btn-fuente">Leer conexión y proyecto</button>
+            <h4>Pistas de audio</h4>
+            <div id="pistas" class="lista"><p class="aux">Cargando…</p></div>
+            <h4>Rango de timeline</h4>
+            <div class="segmented" id="sel-rango" role="group" aria-label="Rango de timeline">
+              <button type="button" class="activo" data-rango="todo" aria-pressed="true">Todo</button>
+              <button type="button" data-rango="inout" aria-pressed="false">In / Out</button>
             </div>
-          </div>
-          <div class="opcion">
-            <label for="cfg-duracion_min_cue_s">Duración mínima (s)</label>
-            <input id="cfg-duracion_min_cue_s" class="control" data-clave="duracion_min_cue_s" type="number" min="0" max="3" step="0.1" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-offset">Offset (s)</label>
-            <input id="cfg-offset" class="control" data-clave="offset_parakeet_s" type="number" min="-2" max="2" step="0.01" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-deriva">Deriva (s)</label>
-            <input id="cfg-deriva" class="control" data-clave="deriva_parakeet_s" type="number" min="-5" max="5" step="0.01" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-write_on_pct">Write-on (%)</label>
-            <input id="cfg-write_on_pct" class="control" data-clave="write_on_pct" type="number" min="0" max="100" step="5" />
-          </div>
-          <label class="opcion interruptor">
-            <span>Cuantizar a frames</span>
-            <input id="cfg-cuantizar_frames" data-clave="cuantizar_frames" type="checkbox" />
-          </label>
-          <label class="opcion interruptor">
-            <span>Corregir gramática</span>
-            <input id="cfg-corregir_gramatica" data-clave="corregir_gramatica" type="checkbox" />
-          </label>
-          <label class="opcion interruptor">
-            <span>Intercalar estilos</span>
-            <input id="cfg-intercalado_activo" data-clave="intercalado_activo" type="checkbox" />
-          </label>
-          <div class="opcion">
-            <label for="cfg-intercalado_delim">Delimitador A/B</label>
-            <input id="cfg-intercalado_delim" class="control" data-clave="intercalado_delim" type="text" maxlength="1" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-intercalado_font_a">Fuente A</label>
-            <input id="cfg-intercalado_font_a" class="control" data-clave="intercalado_font_a" type="text" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-intercalado_font_b">Fuente B</label>
-            <input id="cfg-intercalado_font_b" class="control" data-clave="intercalado_font_b" type="text" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-intercalado_style_a">Estilo A</label>
-            <input id="cfg-intercalado_style_a" class="control" data-clave="intercalado_style_a" type="text" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-intercalado_style_b">Estilo B</label>
-            <input id="cfg-intercalado_style_b" class="control" data-clave="intercalado_style_b" type="text" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-intercalado_size_a">Tamaño A</label>
-            <input id="cfg-intercalado_size_a" class="control" data-clave="intercalado_size_a" type="number" min="0" max="1" step="0.01" />
-          </div>
-          <div class="opcion">
-            <label for="cfg-intercalado_size_b">Tamaño B</label>
-            <input id="cfg-intercalado_size_b" class="control" data-clave="intercalado_size_b" type="number" min="0" max="1" step="0.01" />
-          </div>
-          <div class="opcion ancho-2">
-            <label class="label-con-ico" for="sel-plantilla"><svg class="ico ico--micro" aria-hidden="true"><use href="#i-plantilla"></use></svg> Plantilla con máquina de escribir</label>
-            <select id="sel-plantilla" class="control" data-clave="plantilla_maquina_escribir"></select>
-          </div>
+            <p class="aux">Todo el timeline o el rango In/Out marcado en Resolve; ambos se generan en este canal.</p>
+            <label class="campo" for="idioma">Idioma del audio</label>
+            <select id="idioma" class="control">
+              <option value="auto">Auto (detectar)</option>
+              <option value="es">Español</option>
+              <option value="en">Inglés</option>
+              <option value="pt">Portugués</option>
+            </select>
+          </section>
+
+          <section class="bloque" aria-labelledby="titulo-texto">
+            <h3 id="titulo-texto">Motor e idioma</h3>
+            <div class="opciones-grid">
+              <div class="opcion">
+                <label for="cfg-usar_parakeet">Motor</label>
+                <select id="cfg-usar_parakeet" class="control" data-clave="usar_parakeet">
+                  <option value="true">Parakeet</option>
+                  <option value="false">Whisper</option>
+                </select>
+              </div>
+              <div class="opcion">
+                <span id="etiqueta-palabras">Palabras por subtítulo</span>
+                <div class="segmented" id="sel-palabras" role="group" aria-labelledby="etiqueta-palabras">
+                  <button type="button" data-palabras="1" aria-label="1 palabra" aria-pressed="false">1</button>
+                  <button type="button" data-palabras="2" aria-label="2 palabras" aria-pressed="false">2</button>
+                  <button type="button" data-palabras="3" aria-label="3 palabras" aria-pressed="false">3</button>
+                  <button type="button" data-palabras="4" aria-label="4 palabras" aria-pressed="false">4</button>
+                </div>
+              </div>
+              <div class="opcion">
+                <label for="cfg-duracion_min_cue_s">Duración mínima (s)</label>
+                <input id="cfg-duracion_min_cue_s" class="control" data-clave="duracion_min_cue_s" type="number" min="0" max="3" step="0.1" />
+              </div>
+              <div class="opcion">
+                <label for="cfg-offset">Offset (s)</label>
+                <input id="cfg-offset" class="control" data-clave="offset_parakeet_s" type="number" min="-2" max="2" step="0.01" />
+              </div>
+              <div class="opcion">
+                <label for="cfg-deriva">Deriva (s)</label>
+                <input id="cfg-deriva" class="control" data-clave="deriva_parakeet_s" type="number" min="-5" max="5" step="0.01" />
+              </div>
+              <div class="opcion">
+                <label for="cfg-write_on_pct">Write-on (%)</label>
+                <input id="cfg-write_on_pct" class="control" data-clave="write_on_pct" type="number" min="0" max="100" step="5" />
+              </div>
+            </div>
+            <p class="aux">Offset y deriva se guardan por motor.</p>
+          </section>
+
+          <section class="bloque" aria-labelledby="titulo-plantilla">
+            <h3 id="titulo-plantilla">Plantilla, write-on e intercalado</h3>
+            <div class="opciones-grid">
+              <div class="opcion ancho-2">
+                <label for="sel-plantilla">Plantilla con máquina de escribir</label>
+                <select id="sel-plantilla" class="control" data-clave="plantilla_maquina_escribir"></select>
+              </div>
+              <div class="opcion"><label for="cfg-intercalado_font_a">Fuente A</label><input id="cfg-intercalado_font_a" class="control" data-clave="intercalado_font_a" type="text" /></div>
+              <div class="opcion"><label for="cfg-intercalado_style_a">Estilo A</label><input id="cfg-intercalado_style_a" class="control" data-clave="intercalado_style_a" type="text" /></div>
+              <div class="opcion"><label for="cfg-intercalado_size_a">Tamaño A</label><input id="cfg-intercalado_size_a" class="control" data-clave="intercalado_size_a" type="number" min="0" max="1" step="0.01" /></div>
+              <div class="opcion"><label for="cfg-intercalado_font_b">Fuente B</label><input id="cfg-intercalado_font_b" class="control" data-clave="intercalado_font_b" type="text" /></div>
+              <div class="opcion"><label for="cfg-intercalado_style_b">Estilo B</label><input id="cfg-intercalado_style_b" class="control" data-clave="intercalado_style_b" type="text" /></div>
+              <div class="opcion"><label for="cfg-intercalado_size_b">Tamaño B</label><input id="cfg-intercalado_size_b" class="control" data-clave="intercalado_size_b" type="number" min="0" max="1" step="0.01" /></div>
+              <div class="opcion">
+                <label for="cfg-intercalado_delim">Delimitador A/B</label>
+                <input id="cfg-intercalado_delim" class="control" data-clave="intercalado_delim" type="text" maxlength="1" />
+              </div>
+            </div>
+            <div class="interruptores">
+              <label class="opcion interruptor"><span>Cuantizar a frames</span><input id="cfg-cuantizar_frames" data-clave="cuantizar_frames" type="checkbox" /></label>
+              <label class="opcion interruptor"><span>Corregir gramática</span><input id="cfg-corregir_gramatica" data-clave="corregir_gramatica" type="checkbox" /></label>
+              <label class="opcion interruptor"><span>Alternar estilos A/B</span><input id="cfg-intercalado_activo" data-clave="intercalado_activo" type="checkbox" /></label>
+            </div>
+            <dl class="kv resumen-valores">
+              <div><dt>Plantilla activa</dt><dd class="dato" id="plantilla-activa">—</dd></div>
+              <div><dt>Modo</dt><dd class="dato" id="modo">—</dd></div>
+              <div><dt>Duración mínima</dt><dd class="mono" id="duracion">—</dd></div>
+            </dl>
+            <p class="aux nota"><strong>Write-on:</strong> anima <span class="mono">End</span> de 0 a 1 durante el % del clip. 80% deja cola para leer; 50% es muy rápido. Sólo actúa en la plantilla elegida y en cues de más de una palabra. <strong>Intercalado:</strong> el delimitador alterna A y B; A hereda de la plantilla, B usa Inter/Regular. En esta sesión se genera SRT, así que el efecto todavía no se ve en Resolve.</p>
+          </section>
+
+          <section class="bloque" aria-labelledby="titulo-salida">
+            <h3 id="titulo-salida">Salida</h3>
+            <div id="salida-modo" class="nota" role="note">
+              <strong>SRT aislado.</strong>
+              <p class="aux">Se escribe en la carpeta de salida de la app. No se importa en la timeline ni se guarda la configuración real.</p>
+            </div>
+            <div class="acciones-secundarias">
+              <button class="secondary" id="btn-revision">Aplicar cambios</button>
+              <button class="secondary" id="btn-entrega">Copiar resumen</button>
+              <p class="aux" id="copiado" role="status"></p>
+            </div>
+          </section>
         </div>
-
-        <p class="aux nota">
-          <strong>Write-on:</strong> anima <span class="mono">End</span> de 0 a 1 durante el % del clip;
-          80% deja cola para leer, 50% es muy rápido. Sólo actúa en la plantilla elegida y en cues de más de una palabra.
-          <strong>Intercalado:</strong> el delimitador alterna A y B; A hereda de la plantilla, B usa Inter/Regular.
-          En este spike se genera SRT, así que el efecto no se ve en Resolve todavía.
-        </p>
-
-        <div class="resumen">
-          <dl class="datos-motores">
-            <dt>Plantilla activa</dt><dd class="dato" id="plantilla-activa">—</dd>
-            <dt>Modo</dt><dd class="dato" id="modo">—</dd>
-            <dt>Duración mínima</dt><dd class="aux mono" id="duracion">—</dd>
-          </dl>
-          <div class="acciones">
-            <button class="secondary" id="btn-revision"><svg class="ico" aria-hidden="true"><use href="#i-ajuste"></use></svg> Aplicar opciones</button>
-            <button class="secondary" id="btn-entrega"><svg class="ico" aria-hidden="true"><use href="#i-copiar"></use></svg> Copiar informe</button>
-          </div>
-          <p class="aux" id="copiado" role="status"></p>
-        </div>
-
-        <details class="detalles" id="avanzado">
-          <summary><svg class="ico ico--micro" aria-hidden="true"><use href="#i-chevron"></use></svg> Ajustes finos y opciones pendientes</summary>
-          <p class="aux nota">La configuración de la app Tk no se migra. Traducción, forced alignment, diccionario dinámico, reemplazos y rutas de guion/SRT/TXT se generan con valores fijos; los campos siguen deshabilitados.</p>
-          <div class="avanzado-grid">
-            <fieldset disabled>
-              <legend>Voz y alineación (fase 2)</legend>
-              <label><input type="checkbox" /> VAD</label>
-              <label><input type="checkbox" /> DTW</label>
-              <label><input type="checkbox" /> Diarización</label>
-              <label><input type="checkbox" /> Forced alignment</label>
-            </fieldset>
-            <fieldset disabled>
-              <legend>Formato (fase 2)</legend>
-              <label><input type="checkbox" /> Censor</label>
-              <label><input type="checkbox" /> Mayúsculas</label>
-              <label><input type="checkbox" /> Puntuación</label>
-              <label><input type="number" value="2" /> Líneas</label>
-            </fieldset>
-            <fieldset disabled>
-              <legend>Intercalado (fase 2)</legend>
-              <label><select disabled><option>Alternar marcas</option></select></label>
-              <label><input type="text" placeholder="Por índice / estilo" disabled /></label>
-            </fieldset>
-            <fieldset disabled>
-              <legend>Texto y salida (fase 2)</legend>
-              <label><input type="text" placeholder="Reemplazos" /></label>
-              <label><input type="text" placeholder="Diccionario" /></label>
-              <label><input type="text" placeholder="Prompt" /></label>
-              <label><input type="checkbox" /> Traducir</label>
-            </fieldset>
-          </div>
-          <pre id="detalles" class="mono bloque-codigo">—</pre>
-        </details>
-        <footer class="zona-pie"><span>02 · Opciones en XDG</span><span>sin config real</span></footer>
       </section>
 
-      <!-- COLUMNA C: RESOLVE Y ENTREGA -->
-      <section id="zona-c" class="panel zona zona--c" aria-label="Resolve y entrega">
-        <header class="zona-titulo">
-          <span class="numeral">03</span>
-          <span class="ico-badge"><svg class="ico" aria-hidden="true"><use href="#i-salida"></use></svg></span>
-          <div>
-            <h2>Resolve y entrega</h2>
-            <p class="aux">Estado en vivo y generación aislada.</p>
-          </div>
+      <aside class="panel panel-entregar" aria-labelledby="titulo-entregar">
+        <header class="panel-titulo">
+          <h2 id="titulo-entregar">Entregar</h2>
+          <p class="aux">Sin tocar tu configuración ni la timeline.</p>
         </header>
-
-        <header class="cabecera-resultado">
-          <h3>Proyecto abierto</h3>
-        </header>
-        <div class="grid-datos">
-          <article class="dato-card">
-            <h4>Proyecto</h4>
-            <p class="dato" id="proyecto">—</p>
-          </article>
-          <article class="dato-card">
-            <h4>Timeline</h4>
-            <p class="dato" id="timeline">—</p>
-            <p class="aux mono" id="fps">—</p>
-          </article>
+        <div class="panel-entregar-cuerpo">
+          <section class="bloque" aria-labelledby="titulo-resumen">
+            <h3 id="titulo-resumen">Resumen que se aplica</h3>
+            <pre id="detalles" class="mono bloque-codigo">—</pre>
+          </section>
         </div>
-
-        <fieldset class="grupo">
-          <legend>Modo de salida</legend>
-          <div class="segmented" id="salida-modo" role="group" aria-label="Modo de salida">
-            <button type="button" class="activo">Extraer SRT/TXT</button>
-            <button type="button" disabled title="Fase 2: aplica subtítulos a la timeline">Aplicar a timeline</button>
-          </div>
-          <p class="aux">Hoy: transcribir y guardar SRT aislado. Aplicar a la timeline viene con paridad.</p>
-        </fieldset>
-
-        <div class="entrega" id="bloque-entrega">
-          <h3><svg class="ico ico--micro" aria-hidden="true"><use href="#i-capas"></use></svg> Generar</h3>
-          <p class="aux">Sólo el proyecto de prueba. No guarda configuración ni toca la timeline.</p>
+        <div class="panel-entregar-acciones" aria-labelledby="titulo-generar">
+          <h3 id="titulo-generar">Generación</h3>
           <p class="aux" id="progreso-texto" role="status" aria-live="polite">Sin generación en curso.</p>
-          <div class="medidor" id="medidor" hidden><span class="barra" id="barra"></span></div>
+          <div class="medidor" id="medidor" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="barra" id="barra"></span></div>
           <p class="aux error" id="error-generar" role="alert" hidden></p>
           <p class="aux" id="resultado-generar" role="status" hidden></p>
-          <button class="primary ancho" id="btn-generar"><svg class="ico" aria-hidden="true"><use href="#i-play"></use></svg> Generar en proyecto de prueba</button>
-          <button class="secondary ancho" id="btn-cancelar" disabled><svg class="ico" aria-hidden="true"><use href="#i-stop"></use></svg> Cancelar generación</button>
+          <button class="primary ancho" id="btn-generar">Generar SRT</button>
+          <button class="secondary ancho" id="btn-cancelar" disabled>Cancelar generación</button>
         </div>
-        <footer class="zona-pie"><span>03 · Entrega</span><span>salida aislada · SRT</span></footer>
-      </section>
+      </aside>
     </main>
 
     <script src="app.js"></script>

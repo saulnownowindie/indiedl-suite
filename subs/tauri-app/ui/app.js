@@ -34,6 +34,22 @@ const CLAVES_INFORME = [
 const cfgPublico = (cfg) => Object.fromEntries(
   CLAVES_INFORME.filter((clave) => cfg && Object.hasOwn(cfg, clave)).map((clave) => [clave, cfg[clave]])
 );
+// Proyección del informe: nunca copiamos DTOs crudos ni rutas del entorno real.
+const fuentePublica = (datos) => {
+  if (!datos) return null;
+  const lineas = Array.isArray(datos.pistas) ? datos.pistas : [];
+  return {
+    proyecto: texto(datos.timeline?.proyecto),
+    timeline: texto(datos.timeline?.nombre),
+    fps: datos.timeline?.fps ? numero(datos.timeline.fps) : null,
+    pistas: lineas.map((pista) => ({
+      n: numero(pista.n),
+      label: texto(pista.label),
+      clips: numero(pista.clips),
+      titulo: texto(pista.titulo, "Sin clips"),
+    })),
+  };
+};
 
 function estado(mensaje, clase = "") {
   const chip = $("estado");
@@ -60,7 +76,7 @@ async function guardarOpciones(cambios) {
     const cfg = await invocar("actualizar_opciones", { params: cambios });
     if (secuencia !== secuenciaOpciones) return null;  // respuesta vieja
     pintarConfig(cfg);
-    notificarCambio("Opciones aplicadas en memoria del spike.");
+    notificarCambio("Opciones aplicadas en esta sesión.");
     return cfg;
   } catch (error) {
     if (secuencia === secuenciaOpciones) {
@@ -85,7 +101,7 @@ function pintarConfig(cfg) {
   $("cfg-cuantizar_frames").checked = valorLogico(cfg.cuantizar_frames);
   $("cfg-corregir_gramatica").checked = valorLogico(cfg.corregir_gramatica);
   $("cfg-intercalado_activo").checked = valorLogico(cfg.intercalado_activo);
-  $("cfg-intercalado_delim").value = texto(cfg.intercalado_delim, "/");
+  $("cfg-intercalado_delim").value = texto(cfg.intercalado_delim, "*");
   for (const clave of [
     "intercalado_font_a", "intercalado_style_a", "intercalado_size_a",
     "intercalado_font_b", "intercalado_style_b", "intercalado_size_b",
@@ -105,10 +121,14 @@ function pintarConfig(cfg) {
     : "sin mínimo";
 
   document.querySelectorAll("[data-palabras]").forEach((boton) => {
-    boton.classList.toggle("activo", Number(boton.dataset.palabras) === modo);
+    const activo = Number(boton.dataset.palabras) === modo;
+    boton.classList.toggle("activo", activo);
+    boton.setAttribute("aria-pressed", String(activo));
   });
   document.querySelectorAll("[data-rango]").forEach((boton) => {
-    boton.classList.toggle("activo", boton.dataset.rango === (cfg.rango === "inout" ? "inout" : "todo"));
+    const activo = boton.dataset.rango === (cfg.rango === "inout" ? "inout" : "todo");
+    boton.classList.toggle("activo", activo);
+    boton.setAttribute("aria-pressed", String(activo));
   });
 
   const parakeet = valorLogico(cfg.usar_parakeet);
@@ -129,15 +149,24 @@ function pintarConfig(cfg) {
 async function cargarFuente() {
   estado("Leyendo Resolve…");
   try {
-    const salud = await invocar("health");
-    if (salud?.worker !== "up" || salud?.resolve !== "up") {
+    let salud = await invocar("health");
+    for (let intento = 0; intento < 10 && salud?.worker === "cargando"; intento++) {
+      await new Promise((resolver) => setTimeout(resolver, 300));
+      salud = await invocar("health");
+    }
+    if (salud?.worker === "down" || (salud?.worker === "up" && salud?.resolve !== "up")) {
       estado("Reconectando…");
       const recon = await invocar("reconectar");
       if (recon?.resolve !== "up") {
-        estado("Sin Resolve", "mal");
-        $("pistas").textContent = "Abrí Resolve con el proyecto de prueba y volvé a intentar.";
+        estado("Resolve no disponible", "mal");
+        $("pistas").textContent = "Abrí Resolve con el proyecto de prueba y usá «Leer conexión y proyecto».";
         return null;
       }
+    }
+    if (salud?.resolve !== "up") {
+      estado("Resolve no disponible", "mal");
+      $("pistas").textContent = "Abrí Resolve con el proyecto de prueba y usá «Leer conexión y proyecto».";
+      return null;
     }
     const [timeline, pistas] = await Promise.all([invocar("timeline"), invocar("pistas")]);
     $("proyecto").textContent = texto(timeline?.proyecto);
@@ -152,7 +181,7 @@ async function cargarFuente() {
       aviso.textContent = "No hay pistas de audio en la timeline actual.";
       contenedor.appendChild(aviso);
       estado(`${texto(timeline?.proyecto)} · sin pistas`, "bien");
-      return { timeline, pistas };
+      return fuentePublica({ timeline, pistas });
     }
     for (const pista of pistas) {
       const fila = document.createElement("label");
@@ -164,7 +193,12 @@ async function cargarFuente() {
       check.addEventListener("change", () => {
         const elegidas = Array.from(contenedor.querySelectorAll("input[data-pista]:checked"))
           .map((entrada) => Number(entrada.dataset.pista));
-        if (elegidas.length) guardarOpciones({ pistas: elegidas });
+        if (!elegidas.length) {
+          check.checked = true;
+          notificarCambio("Dejá al menos una pista marcada.");
+          return;
+        }
+        guardarOpciones({ pistas: elegidas });
       });
       const etiqueta = document.createElement("span");
       etiqueta.className = "etiqueta";
@@ -179,7 +213,7 @@ async function cargarFuente() {
       contenedor.appendChild(fila);
     }
     estado(`${texto(timeline?.proyecto)} · ${texto(timeline?.nombre)}`, "bien");
-    return { timeline, pistas };
+    return fuentePublica({ timeline, pistas });
   } catch (error) {
     estado("Sin conexión", "mal");
     $("pistas").textContent = mensajeError(error);
@@ -214,11 +248,11 @@ function copiar(informe) {
   const contenido = JSON.stringify(informe, null, 2);
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(contenido).then(
-      () => { $("copiado").textContent = "Informe copiado al portapapeles."; },
-      () => { $("copiado").textContent = "No se pudo copiar; usa el panel de detalles."; },
+      () => { $("copiado").textContent = "Resumen copiado al portapapeles."; },
+      () => { $("copiado").textContent = "No se pudo copiar; usa el bloque de resumen."; },
     );
   } else {
-    $("copiado").textContent = "Portapapeles no disponible; usa el panel de detalles.";
+    $("copiado").textContent = "Portapapeles no disponible; usa el bloque de resumen.";
   }
 }
 
@@ -317,7 +351,7 @@ function fallarGenerar(mensaje) {
 
 async function sondearGenerar(inicioMs) {
   if (Date.now() - inicioMs > LIMITE_POLL) {
-    fallarGenerar("La generación superó el límite de 3 minutos. Revisá el log del spike.");
+    fallarGenerar("La generación superó el límite de 3 minutos. Revisá el registro de esta sesión.");
     return;
   }
   try {
@@ -325,7 +359,7 @@ async function sondearGenerar(inicioMs) {
     const estadoJob = mostrarProgreso(datos);
     if (estadoJob === "listo") {
       limpiarPoll();
-      $("resultado-generar").textContent = "SRT generado en el entorno aislado del spike.";
+      $("resultado-generar").textContent = "SRT generado en la sesión aislada.";
       $("resultado-generar").hidden = false;
       return;
     }
