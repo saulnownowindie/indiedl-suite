@@ -17,6 +17,8 @@ pub struct BridgeState {
     pub startup_error: Option<String>,
     /// Un solo diálogo de selección de guion a la vez (anti doble clic).
     pub dialogo_abierto: AtomicBool,
+    /// Y un solo diálogo de carpeta de salida a la vez.
+    pub dialogo_destino_abierto: AtomicBool,
 }
 
 impl BridgeState {
@@ -31,6 +33,7 @@ impl BridgeState {
             client,
             startup_error: None,
             dialogo_abierto: AtomicBool::new(false),
+            dialogo_destino_abierto: AtomicBool::new(false),
         }
     }
 
@@ -45,6 +48,7 @@ impl BridgeState {
             client,
             startup_error: Some(mensaje),
             dialogo_abierto: AtomicBool::new(false),
+            dialogo_destino_abierto: AtomicBool::new(false),
         }
     }
 }
@@ -211,6 +215,52 @@ async fn seleccionar_guion_interno(state: &BridgeState) -> Result<Value, String>
             }
             // Sólo el handle y el nombre del archivo: NUNCA la ruta.
             Ok(json!({"handle": handle, "nombre": nombre}))
+        }
+        Some(1) => Ok(json!({"cancelado": true})),
+        _ => Err("dialogo_error".to_string()),
+    }
+}
+
+/// Elige la carpeta donde se escribirán SRT/TXT. Sólo el handle y el nombre
+/// vuelven al WebView; la ruta viaja exclusivamente al bridge local.
+#[tauri::command(async)]
+pub async fn seleccionar_destino(state: State<'_, BridgeState>) -> Result<Value, String> {
+    if state.dialogo_destino_abierto.swap(true, Ordering::SeqCst) {
+        return Err("dialogo_en_curso".to_string());
+    }
+    let resultado = seleccionar_destino_interno(&state).await;
+    state
+        .dialogo_destino_abierto
+        .store(false, Ordering::SeqCst);
+    resultado
+}
+
+async fn seleccionar_destino_interno(state: &BridgeState) -> Result<Value, String> {
+    let salida = Command::new("/usr/bin/zenity")
+        .arg("--file-selection")
+        .arg("--directory")
+        .arg("--title=Seleccionar carpeta de salida")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|_| "dialogo_no_disponible".to_string())?;
+    match salida.status.code() {
+        Some(0) => {
+            let ruta = String::from_utf8_lossy(&salida.stdout).trim().to_string();
+            if ruta.is_empty() {
+                return Ok(json!({"cancelado": true}));
+            }
+            let cuerpo = json!({"dir": ruta});
+            let respuesta = post(state, "/destino", Some(&cuerpo)).await?;
+            let resultado = respuesta
+                .get("result")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if resultado.get("handle").and_then(Value::as_str).unwrap_or("").is_empty() {
+                return Err("handle_no_devuelto".to_string());
+            }
+            Ok(json!({"seleccionado": resultado}))
         }
         Some(1) => Ok(json!({"cancelado": true})),
         _ => Err("dialogo_error".to_string()),

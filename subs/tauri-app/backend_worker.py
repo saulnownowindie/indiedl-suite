@@ -73,7 +73,16 @@ EXTENSIONES_GUION = {".txt", ".docx", ".odt"}
 _guion_lock = threading.Lock()
 _GUIONES = {}  # handle -> {ruta, size, ext, creado}
 _guion_handle = ""  # único handle activo; "" = sin guion
-CLAVES_HANDLE = {"guion"}
+CLAVES_HANDLE = {"guion", "destino", "destino_confirmar"}
+
+# N5: carpeta de salida elegida por el usuario. Sólo un handle opaco vive en
+# memoria: nunca la ruta, nunca persistida, se libera al terminar el job.
+DESTINO_HANDLE_RE = re.compile(r"^d-[0-9a-f]{32}$")
+DESTINO_TTL_S = 1800
+_destino_lock = threading.Lock()
+_DESTINOS = {}  # handle -> {ruta, id, creado}
+_destino_handle = ""
+_destino_confirmado = False
 
 # Generación: el fixture siempre; el proyecto real SOLO por allowlist explícita.
 PROYECTO_PRUEBA = "Subs Now Spike Prueba"
@@ -327,6 +336,108 @@ def _handle_guion(valor):
     return ""
 
 
+def _id_directorio(ruta):
+    est = os.stat(ruta)
+    return (int(est.st_dev), int(est.st_ino))
+
+
+def _revocar_destino():
+    """Libera el handle de carpeta. No borra NUNCA archivos del usuario."""
+    global _destino_handle, _destino_confirmado
+    with _destino_lock:
+        handle = _destino_handle
+        _destino_handle = ""
+        _destino_confirmado = False
+        if handle:
+            _DESTINOS.pop(handle, None)
+
+
+def _ruta_destino(handle):
+    """Ruta de la carpeta autorizada, o None si el handle ya no es válido."""
+    with _destino_lock:
+        entrada = dict(_DESTINOS.get(handle) or {})
+    if not entrada:
+        return None
+    if time.monotonic() - float(entrada.get("creado", 0)) > DESTINO_TTL_S:
+        _revocar_destino()
+        return None
+    try:
+        ruta = Path(entrada["ruta"])
+        if (
+            not ruta.is_absolute()
+            or ruta.is_symlink()
+            or not ruta.is_dir()
+            or _id_directorio(ruta) != tuple(entrada["id"])
+        ):
+            return None
+    except (KeyError, OSError, TypeError, ValueError):
+        return None
+    return str(ruta)
+
+
+def _resolver_destino(estricto=False):
+    global _destino_handle
+    with _destino_lock:
+        handle = _destino_handle
+    if not handle:
+        return ""
+    ruta = _ruta_destino(handle)
+    if ruta:
+        return ruta
+    if estricto:
+        raise ErrorJob("destino_handle_desconocido", "destino_handle_desconocido")
+    return ""
+
+
+def _handle_destino(valor):
+    """Validador de la clave gobernada `destino`: sólo handle registrado."""
+    global _destino_handle, _destino_confirmado
+    texto = _texto(valor, 64)
+    if not texto:
+        _revocar_destino()
+        return ""
+    if not DESTINO_HANDLE_RE.match(texto):
+        raise ErrorJob("handle de destino inválido", "handle_invalido")
+    if _ruta_destino(texto) is None:
+        raise ErrorJob("destino_handle_desconocido", "destino_handle_desconocido")
+    with _destino_lock:
+        if _destino_handle and _destino_handle != texto:
+            _DESTINOS.pop(_destino_handle, None)
+        _destino_handle = texto
+        _destino_confirmado = False
+    return ""
+
+
+def _confirmar_destino(valor):
+    global _destino_confirmado
+    with _destino_lock:
+        handle = _destino_handle
+    if not handle or _ruta_destino(handle) is None:
+        raise ErrorJob("no hay destino cargado", "destino_no_cargado")
+    with _destino_lock:
+        if _destino_handle == handle:
+            _destino_confirmado = bool(valor)
+
+
+def _destino_confirmado_activo():
+    with _destino_lock:
+        return bool(_destino_confirmado)
+
+
+def _validar_sobrescritura_destino(destino, con_txt=False):
+    """Sin confirmación revalidada, no se sobrescribe un archivo existente."""
+    if not _resolver_destino(estricto=True):
+        return
+    txt = destino.parent / f"{destino.stem}_transcripcion.txt"
+    if (
+        destino.exists() or (con_txt and txt.exists())
+    ) and not _destino_confirmado_activo():
+        raise ErrorJob(
+            "destino_sobrescritura_no_confirmada",
+            "destino_sobrescritura_no_confirmada",
+        )
+
+
 # Espejo de `subtitulos.IDIOMAS_VALIDOS`. Si el motor está disponible se usa
 # esa tupla; si no, este fallback mantiene el mismo vocabulario.
 IDIOMAS_VALIDOS = (
@@ -410,6 +521,7 @@ CLAVES_PUBLICAS = set(OPCIONES_PERMITIDAS) | {
     "plantilla_maquina_escribir",
     "pistas",
     "guion_cargado",  # booleano calculado, NUNCA la ruta ni el handle
+    "destino_cargado",  # ídem: NUNCA la carpeta elegida
 }
 
 
@@ -418,6 +530,8 @@ def _publicas():
         publicas = {k: v for k, v in _cfg_spike.items() if k in CLAVES_PUBLICAS}
     with _guion_lock:
         publicas["guion_cargado"] = bool(_guion_handle)
+    with _destino_lock:
+        publicas["destino_cargado"] = bool(_destino_handle)
     return publicas
 
 
@@ -447,7 +561,8 @@ def _guardar_opciones():
                     "opciones": {
                         k: v
                         for k, v in _publicas().items()
-                        if k not in OPCIONES_EFIMERAS and k != "guion_cargado"
+                        if k not in OPCIONES_EFIMERAS
+                        and k not in {"guion_cargado", "destino_cargado"}
                     },
                 },
                 ensure_ascii=False,
@@ -507,6 +622,12 @@ class ReadOnlyBackend:
             # una ruta. Se valida ANTES de aplicar cualquier otro cambio.
             if "guion" in params:
                 _handle_guion(params["guion"])
+            # El destino se procesa ANTES de la confirmación: aceptar ambos en
+            # una sola llamada debe confirmar la carpeta recién elegida.
+            if "destino" in params:
+                _handle_destino(params["destino"])
+            if "destino_confirmar" in params:
+                _confirmar_destino(params["destino_confirmar"])
         cambios = {}
         for clave, valor in params.items():
             if clave in OPCIONES_PERMITIDAS:
@@ -580,6 +701,45 @@ class ReadOnlyBackend:
             }
             _guion_handle = handle
         return {"kind": "guion", "handle": handle, "bytes": size}
+
+    @_sin_ruido
+    def registrar_destino(self, params):
+        """Registra la carpeta ya validada por el bridge. Nada se copia ni se borra."""
+        global _destino_handle, _destino_confirmado
+        if not isinstance(params, dict) or set(params) != {"kind", "handle", "dir"}:
+            raise ErrorJob("campos de destino inválidos", "archivo_invalido")
+        if params["kind"] != "destino":
+            raise ErrorJob("tipo de archivo no permitido", "kind_no_permitido")
+        handle = _texto(params["handle"], 64)
+        if not DESTINO_HANDLE_RE.match(handle):
+            raise ErrorJob("handle de destino inválido", "handle_invalido")
+        ruta = Path(params["dir"] or "")
+        try:
+            if (
+                not ruta.is_absolute()
+                or ruta.is_symlink()
+                or not ruta.is_dir()
+                or ruta.stat().st_mode & 0o022
+            ):
+                raise ErrorJob("carpeta no aceptada", "archivo_invalido")
+            ident = _id_directorio(ruta)
+        except OSError:
+            raise ErrorJob("carpeta no disponible", "archivo_invalido")
+        with _destino_lock:
+            if handle in _DESTINOS:
+                raise ErrorJob("handle ya registrado", "handle_duplicado")
+            anterior = _destino_handle
+            _destino_handle = ""
+            _destino_confirmado = False
+            _DESTINOS.pop(anterior, None)
+            _DESTINOS[handle] = {
+                "ruta": str(ruta),
+                "id": ident,
+                "creado": time.monotonic(),
+            }
+            _destino_handle = handle
+        # Sólo el handle; la ruta elegida nunca se devuelve al WebView.
+        return {"kind": "destino", "handle": handle}
 
     @_sin_ruido
     def info_timeline(self):
@@ -665,6 +825,7 @@ class ReadOnlyBackend:
         # Parte del estado editable del spike; DESPUÉS se imponen los
         # inmutables de seguridad. Así las opciones seguras sí llegan al motor.
         entrada = entrada or FIXTURE
+        destino_dir = _resolver_destino(estricto=True)
         with _cfg_lock:
             cfg = dict(_cfg_spike)
         # Normaliza también el estado inicial (viene de `cargar_config()` o del
@@ -680,7 +841,11 @@ class ReadOnlyBackend:
                 # Frontera dura: nada de esto puede venir de la UI como ruta
                 # libre. El guion, si hay, es la COPIA aislada de un handle.
                 "guion": _resolver_guion(estricto=True),
-                "srt": str(SALIDA_DIR / entrada.salida),
+                # N5: la carpeta elegida por el usuario (handle validado) o el
+                # directorio aislado. El nombre del archivo sigue fijo por C1.
+                "srt": str(
+                    (Path(destino_dir) if destino_dir else SALIDA_DIR) / entrada.salida
+                ),
                 "subs": True,
                 "comparar": False,
                 # Con solo_srt=True, `generar()` regresa antes de importar el
@@ -738,9 +903,14 @@ class ErrorJob(RuntimeError):
         self.codigo = codigo
 
 
-def _limpiar_temporales_job():
-    """Sólo temporales `.indie-*.tmp` del spike; nunca un SRT generado."""
-    for carpeta in (SALIDA_DIR, RUNTIME):
+def _limpiar_temporales_job(carpeta_extra=None):
+    """Sólo temporales `.indie-*.tmp`; nunca un SRT generado ni archivo ajeno."""
+    carpetas = [SALIDA_DIR, RUNTIME]
+    if carpeta_extra and Path(carpeta_extra).resolve() not in {
+        c.resolve() for c in carpetas
+    }:
+        carpetas.append(Path(carpeta_extra))
+    for carpeta in carpetas:
         for temporal in carpeta.glob(".indie-*.tmp"):
             try:
                 temporal.unlink(missing_ok=True)
@@ -756,7 +926,9 @@ def _snapshot_durante_generacion():
     return _trabajo.get("snapshot")
 
 
-def _ejecutar_generacion(ident, cfg, entrada_id, con_txt=False):
+def _ejecutar_generacion(
+    ident, cfg, entrada_id, con_txt=False, destino_dir="", destino_id=None
+):
     def progreso(pct, mensaje=""):
         # Acelerador: si el usuario ya pidió cancelar, no seguimos avanzando.
         if _cancelar_job.is_set():
@@ -767,21 +939,26 @@ def _ejecutar_generacion(ident, cfg, entrada_id, con_txt=False):
                 _trabajo["mensaje"] = str(mensaje)[:400]
 
     destino = Path(cfg["srt"])
-    existia = destino.exists()
-    # El motor deriva el TXT del SRT: <base>_transcripcion.txt, dentro de
-    # SALIDA_DIR. Nunca aceptamos una ruta libre desde la UI.
+    directorio = Path(destino_dir or SALIDA_DIR).resolve()
+    # El motor deriva el TXT del SRT: <base>_transcripcion.txt, junto al SRT.
     destino_txt = destino.parent / f"{destino.stem}_transcripcion.txt"
+    estado_salida = {"srt": destino.exists(), "txt": destino_txt.exists()}
+    # El motor tiene un fallback a ~/Documents: si el directorio elegido falla,
+    # detectamos el archivo nuevo allí SIN borrarlo (puede ser del usuario).
+    documentos = Path.home() / "Documents" / destino.name
+    estado_documentos = (
+        documentos.exists(),
+        documentos.stat().st_mtime_ns if documentos.exists() else 0,
+    )
     try:
-        # Preflight: si el directorio aislado no permite escribir, el motor
-        # caería a ~/Documents. No llamamos a generar en ese caso. Lo hacemos
-        # también para el TXT, que se escribe ANTES que el SRT en el motor.
+        # Preflight: si el directorio elegido no permite escribir, el motor
+        # caería a ~/Documents. No llamamos a generar en ese caso.
         if con_txt and destino_txt.is_dir():
-            raise RuntimeError("La salida TXT quedó fuera del entorno aislado.")
-        fd, temporal = tempfile.mkstemp(dir=SALIDA_DIR, prefix=".indie-c1-")
-        os.close(fd)
-        os.unlink(temporal)
-        # Re-check justo antes de escribir y con el MISMO id: el usuario pudo
-        # cambiar de proyecto mientras el hilo esperaba.
+            raise RuntimeError("La salida TXT quedó fuera del directorio elegido.")
+        if directorio != (Path.home() / "Documents").resolve():
+            fd, temporal = tempfile.mkstemp(dir=directorio, prefix=".indie-c1-")
+            os.close(fd)
+            os.unlink(temporal)
         with (
             contextlib.redirect_stdout(sys.stderr),
             contextlib.redirect_stderr(sys.stderr),
@@ -791,15 +968,37 @@ def _ejecutar_generacion(ident, cfg, entrada_id, con_txt=False):
                 raise RuntimeError(
                     "Generación bloqueada: el proyecto cambió durante el job."
                 )
+            if destino_dir:
+                # Re-check del mismo directorio (por device+inode) y de la
+                # confirmación de sobrescritura, justo antes de escribir.
+                if _ruta_destino(destino_id or "") != str(directorio):
+                    raise RuntimeError("La carpeta de salida cambió durante el job.")
+                if (
+                    destino.exists() or destino_txt.exists()
+                ) and not _destino_confirmado_activo():
+                    raise ErrorJob(
+                        "destino_sobrescritura_no_confirmada",
+                        "destino_sobrescritura_no_confirmada",
+                    )
+            estado_salida["srt"] = destino.exists()
+            estado_salida["txt"] = destino_txt.exists()
             motor.generar(cfg, progreso)
-        # Postcondición: ambas salidas existen y siguen dentro del XDG aislado.
-        if not destino.is_file() or destino.resolve().parent != SALIDA_DIR.resolve():
-            raise RuntimeError("La salida quedó fuera del entorno aislado.")
+        # Postcondición: ambas salidas existen y siguen en el directorio elegido.
+        if not destino.is_file() or destino.resolve().parent != directorio:
+            raise RuntimeError("La salida quedó fuera del directorio elegido.")
         if con_txt and (
-            not destino_txt.is_file()
-            or destino_txt.resolve().parent != SALIDA_DIR.resolve()
+            not destino_txt.is_file() or destino_txt.resolve().parent != directorio
         ):
-            raise RuntimeError("La salida TXT quedó fuera del entorno aislado.")
+            raise RuntimeError("La salida TXT quedó fuera del directorio elegido.")
+        if directorio != (Path.home() / "Documents").resolve():
+            ahora = (
+                documentos.exists(),
+                documentos.stat().st_mtime_ns if documentos.exists() else 0,
+            )
+            if ahora != estado_documentos:
+                raise RuntimeError(
+                    "El motor escribió en Documents en vez del destino elegido."
+                )
     except Exception as exc:
         with _trabajo_lock:
             if _trabajo.get("id") != ident:
@@ -847,23 +1046,23 @@ def _ejecutar_generacion(ident, cfg, entrada_id, con_txt=False):
                     error=None,
                 )
     finally:
-        # Si se canceló, lo ya generado no se guarda (misma regla que la app Tk).
-        if _cancelar_job.is_set() and not existia:
+        # Si se canceló, lo generado por ESTE job no se guarda. Nunca tocamos
+        # un archivo que ya existiera antes (puede ser del usuario).
+        if _cancelar_job.is_set() and not estado_salida["srt"]:
             try:
                 destino.unlink(missing_ok=True)
             except OSError:
                 pass
-        # El motor ya movió un TXT previo a `.bak`; el output de ESTE job no
-        # debe quedar aunque existiera antes (regla de cancelación).
-        if _cancelar_job.is_set() and con_txt:
+        if _cancelar_job.is_set() and con_txt and not estado_salida["txt"]:
             try:
                 destino_txt.unlink(missing_ok=True)
             except OSError:
                 pass
         _limpiar_temporales_job()
-        # El handle de guion es de un solo uso: se libera al terminar el job,
-        # incluso si se canceló o falló. Nunca se reutiliza una copia vieja.
+        _limpiar_temporales_job(directorio)
+        # Handles de un solo uso: se liberan al terminar, incluso al cancelar.
         _revocar_guion()
+        _revocar_destino()
         with _trabajo_lock:
             if (
                 _trabajo.get("id") == ident
@@ -916,6 +1115,10 @@ class _Generador(ReadOnlyBackend):
             "pistas": self.pistas(),
         }
         cfg = self._cfg_generacion(entrada)
+        _validar_sobrescritura_destino(Path(cfg["srt"]), bool(cfg.get("txt", False)))
+        destino_dir = _resolver_destino(estricto=True)
+        with _destino_lock:
+            destino_id = _destino_handle
         with _trabajo_lock:
             if _trabajo.get("estado") in {"corriendo", "cancelando"}:
                 return {"job": _trabajo["id"], "ya_corriendo": True}
@@ -940,7 +1143,14 @@ class _Generador(ReadOnlyBackend):
                     pass
             _hilo_generacion = threading.Thread(
                 target=_ejecutar_generacion,
-                args=(ident, cfg, entrada.id, bool(cfg.get("txt", False))),
+                args=(
+                    ident,
+                    cfg,
+                    entrada.id,
+                    bool(cfg.get("txt", False)),
+                    destino_dir,
+                    destino_id,
+                ),
                 daemon=True,
             )
             _hilo_generacion.start()
@@ -950,6 +1160,7 @@ class _Generador(ReadOnlyBackend):
             "job": ident,
             "ya_corriendo": False,
             "txt": bool(cfg.get("txt", False)),
+            "destino": bool(destino_dir),
         }
 
     @_sin_ruido
@@ -998,6 +1209,7 @@ METODOS = {
     "opciones": "opciones",
     "opciones_actualizar": "opciones_actualizar",
     "registrar_archivo": "registrar_archivo",
+    "registrar_destino": "registrar_destino",
     "info_timeline": "info_timeline",
     "pistas": "pistas",
     "plantillas": "plantillas",

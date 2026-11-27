@@ -169,6 +169,24 @@ class GatesTests(unittest.TestCase):
                 estado, cuerpo = pedir("GET", "/archivos")
                 self.assertEqual(estado, 405, cuerpo)
 
+                # N5: la carpeta de salida también entra por handle opaco y
+                # nunca se devuelve ni se persiste su ruta.
+                destino_real = base / "salida-elegida"
+                destino_real.mkdir(mode=0o700)
+                estado, cuerpo = pedir("POST", "/destino", {"dir": str(destino_real)})
+                self.assertEqual(estado, 200, cuerpo)
+                destino_handle = cuerpo["result"]["handle"]
+                self.assertRegex(destino_handle, r"^d-[0-9a-f]{32}$")
+                self.assertNotIn(str(destino_real), json.dumps(cuerpo))
+                estado, cuerpo = pedir("POST", "/opciones", {"destino": destino_handle})
+                self.assertEqual(estado, 200, cuerpo)
+                self.assertTrue(cuerpo["result"]["destino_cargado"])
+                self.assertNotIn(str(destino_real), json.dumps(cuerpo))
+                guardado_destino = json.loads(guardado.read_text(encoding="utf-8"))
+                self.assertNotIn("destino", guardado_destino["opciones"])
+                estado, cuerpo = pedir("GET", "/destino")
+                self.assertEqual(estado, 405, cuerpo)
+
                 estado, cuerpo = pedir("POST", "/reconectar", {})
                 self.assertEqual(estado, 200, cuerpo)
                 for _ in range(60):
@@ -180,6 +198,7 @@ class GatesTests(unittest.TestCase):
                     self.fail("el worker no volvió tras el segundo /reconectar")
                 estado, publicas = pedir("GET", "/opciones")
                 self.assertFalse(publicas["result"]["guion_cargado"])
+                self.assertFalse(publicas["result"]["destino_cargado"])
                 self.assertFalse(copia.exists())
 
                 # Cancelar sin job es conflicto de negocio, no fallo del worker.
@@ -236,12 +255,16 @@ class GatesTests(unittest.TestCase):
         ):
             self.assertIn(marcador, main)
         self.assertIn("seleccionar_guion", main)
+        self.assertIn("seleccionar_destino", main)
         comandos = (APP / "src-tauri/src/commands.rs").read_text(encoding="utf-8")
         for marcador in (
             "/usr/bin/zenity",
             "--file-selection",
             "/archivos",
             "dialogo_abierto",
+            "dialogo_destino_abierto",
+            "--directory",
+            "/destino",
             "Stdio::null()",
         ):
             self.assertIn(marcador, comandos)
@@ -251,6 +274,8 @@ class GatesTests(unittest.TestCase):
             "_validar_y_copiar_guion",
             "threading.RLock()",
             '"/archivos"',
+            "_validar_destino",
+            '"/destino"',
         ):
             self.assertIn(marcador, puente)
 

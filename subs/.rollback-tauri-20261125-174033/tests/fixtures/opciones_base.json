@@ -1,0 +1,22 @@
+{
+  "idioma": "auto",
+  "usar_parakeet": true,
+  "palabras_por_cue": 1,
+  "duracion_min_cue_s": 0.6,
+  "cuantizar_frames": true,
+  "corregir_gramatica": true,
+  "offset_parakeet_s": 0.0,
+  "deriva_parakeet_s": 0.0,
+  "offset_whisper_s": 0.0,
+  "deriva_whisper_s": 0.0,
+  "write_on_pct": 0.0,
+  "intercalado_activo": false,
+  "intercalado_delim": "*",
+  "intercalado_font_a": "",
+  "intercalado_style_a": "",
+  "intercalado_size_a": "",
+  "intercalado_font_b": "Inter",
+  "intercalado_style_b": "Regular",
+  "intercalado_size_b": "",
+  "rango": "inout"
+}

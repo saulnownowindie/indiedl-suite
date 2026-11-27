@@ -4,6 +4,7 @@
 Uso:  python3 parche.py [carpeta]
 Es idempotente. No modifica la versión de Windows del repo.
 """
+
 from __future__ import annotations
 
 import re
@@ -16,16 +17,21 @@ def ensure_import(text: str) -> str:
         return text
     lines = text.splitlines(keepends=True)
     last = -1
+    profundidad = 0
     for i, line in enumerate(lines[:80]):
-        if re.match(r"^(import|from)\s+\S", line):
+        # No insertar dentro de un import entre paréntesis: rompería la sintaxis.
+        if profundidad == 0 and re.match(r"^(import|from)\s+\S", line):
             last = i
+        profundidad += line.count("(") - line.count(")")
     if last < 0:
         return text
     lines.insert(last + 1, "import plat_compat as pc\n")
     return "".join(lines)
 
 
-def apply(name: str, text: str, subs: list, required_any: bool = False) -> tuple[str, int]:
+def apply(
+    name: str, text: str, subs: list, required_any: bool = False
+) -> tuple[str, int]:
     applied = 0
     for item in subs:
         old, new = item[0], item[1]
@@ -57,52 +63,43 @@ def patch_subtitulos(p: Path) -> bool:
     orig = text
 
     subs = [
-        # DPI: no-op fuera de Windows
-        ("""try:
-    import ctypes
-    ctypes.windll.shcore.SetProcessDpiAwareness(1)
-except Exception:
-    pass""",
-         "import plat_compat as pc\npc.set_dpi_aware()"),
-
-        # Rutas de scripting de Resolve: /opt/resolve en Linux
-        ("""def _preparar_resolve():
-    prog_data = os.environ.get("PROGRAMDATA", r"C:\\ProgramData")
-    api = os.environ.get("RESOLVE_SCRIPT_API") or os.path.join(
-        prog_data, "Blackmagic Design", "DaVinci Resolve", "Support", "Developer", "Scripting"
-    )
-    lib = os.environ.get("RESOLVE_SCRIPT_LIB") or os.path.join(
-        os.environ.get("PROGRAMFILES", r"C:\\Program Files"),
-        "Blackmagic Design", "DaVinci Resolve", "fusionscript.dll"
-    )
-    os.environ["RESOLVE_SCRIPT_API"] = api
-    os.environ["RESOLVE_SCRIPT_LIB"] = lib
-    mod = os.path.join(api, "Modules")
-    if mod not in sys.path: sys.path.insert(0, mod)
-    try:
-        os.add_dll_directory(os.path.dirname(lib))
-    except Exception:
-        pass""",
-         """def _preparar_resolve():
+        # DPI: no-op fuera de Windows (black deja una línea en blanco)
+        (
+            r"try:\n    import ctypes\s*\n    ctypes\.windll\.shcore\.SetProcessDpiAwareness\(1\)\nexcept Exception:\n    pass",
+            "import plat_compat as pc\npc.set_dpi_aware()",
+            True,
+        ),
+        # Rutas de scripting de Resolve: /opt/resolve en Linux.
+        # Regex porque black parte os.path.join en varias líneas.
+        (
+            r"def _preparar_resolve\(\):.*?(?=\ndef _avisar_fallo)",
+            """def _preparar_resolve():
     api, lib = pc.resolve_scripting_paths()
     os.environ["RESOLVE_SCRIPT_API"] = api
     os.environ["RESOLVE_SCRIPT_LIB"] = lib
     mod = os.path.join(api, "Modules")
-    if mod not in sys.path: sys.path.insert(0, mod)
+    if mod not in sys.path:
+        sys.path.insert(0, mod)
     if pc.IS_WIN:
         try:
             os.add_dll_directory(os.path.dirname(lib))
         except Exception:
-            pass"""),
+            pass
 
+
+""",
+            True,
+        ),
         # Selector de archivos nativo (KDE/GNOME) en vez del diálogo de Tk.
         # Se engancha antes de crear la interfaz para que afecte a todos los
         # botones de buscar/guardar (guion, SRT, exportar Text+, comparar…).
-        ("""    backend = Backend()
+        (
+            """    backend = Backend()
     root = tk.Tk()""",
-         """    backend = Backend()
+            """    backend = Backend()
     root = tk.Tk()
-    pc.patch_tkinter_dialogs()"""),
+    pc.patch_tkinter_dialogs()""",
+        ),
     ]
 
     text, n = apply(p.name, text, subs, required_any=True)
@@ -123,17 +120,19 @@ def patch_subtitulos_ui(p: Path) -> bool:
     orig = text
 
     subs = [
-        ("""    def _abrir_carpeta(self):
+        (
+            """    def _abrir_carpeta(self):
         ruta = self.v_srt.get() or self.v_guion.get()
         carpeta = os.path.dirname(ruta) if ruta else os.path.expanduser("~")
         try:
             os.startfile(carpeta)
         except Exception as exc:
             self._log(f"No pude abrir la carpeta: {exc}", "err")""",
-         """    def _abrir_carpeta(self):
+            """    def _abrir_carpeta(self):
         ruta = self.v_srt.get() or self.v_guion.get()
         carpeta = os.path.dirname(ruta) if ruta else os.path.expanduser("~")
-        pc.open_path(carpeta)"""),
+        pc.open_path(carpeta)""",
+        ),
     ]
 
     text, n = apply(p.name, text, subs, required_any=True)
@@ -155,7 +154,8 @@ def patch_indie_ui(p: Path) -> bool:
 
     subs = [
         # _font_file → fuentes del sistema (Liberation/DejaVu/Noto)
-        ("""def _font_file(*names):
+        (
+            """def _font_file(*names):
     for name in names:
         path = "C:/Windows/Fonts/" + name
         try:
@@ -164,21 +164,23 @@ def patch_indie_ui(p: Path) -> bool:
         except Exception:
             continue
     return None""",
-         """def _font_file(*names):
+            """def _font_file(*names):
     import plat_compat as pc
-    return pc.font_file(*names)"""),
-
+    return pc.font_file(*names)""",
+        ),
         # Fallbacks de fuentes en init_fonts
-        ('''    F_BLACK = pick("Segoe UI Black", "Arial Black", "Segoe UI", "Arial")
+        (
+            """    F_BLACK = pick("Segoe UI Black", "Arial Black", "Segoe UI", "Arial")
     F_SEMI = pick("Segoe UI Semibold", "Segoe UI", "Arial")
     F_BODY = pick("Segoe UI", "Arial")
-    F_MONO = pick("Consolas", "Cascadia Mono", "Courier New")''',
-         '''    F_BLACK = pick("Segoe UI Black", "Arial Black", "Liberation Sans",
+    F_MONO = pick("Consolas", "Cascadia Mono", "Courier New")""",
+            """    F_BLACK = pick("Segoe UI Black", "Arial Black", "Liberation Sans",
                    "DejaVu Sans", "Arial")
     F_SEMI  = pick("Segoe UI Semibold", "Liberation Sans", "DejaVu Sans", "Arial")
     F_BODY  = pick("Segoe UI", "Liberation Sans", "DejaVu Sans", "Arial")
     F_MONO  = pick("Consolas", "Cascadia Mono", "Liberation Mono",
-                   "DejaVu Sans Mono", "Courier New")'''),
+                   "DejaVu Sans Mono", "Courier New")""",
+        ),
     ]
 
     text, n = apply(p.name, text, subs, required_any=True)
@@ -261,8 +263,9 @@ def preparar_cuda() -> list[str]:
     return [str(p) for p in rutas]
 
 '''
-    pat = re.compile(r"def preparar_cuda\(\) -> list\[str\]:.*?(?=\ndef nvidia_info)",
-                     re.DOTALL)
+    pat = re.compile(
+        r"def preparar_cuda\(\) -> list\[str\]:.*?(?=\ndef nvidia_info)", re.DOTALL
+    )
     if "Registra librerías CUDA del instalador o de los paquetes NVIDIA." in text:
         print(f"  - {p.name}: sin cambios (ya parcheado)")
     elif pat.search(text):
@@ -281,15 +284,17 @@ def patch_verificacion(p: Path) -> bool:
     text = p.read_text(encoding="utf-8")
     orig = text
     subs = [
-        ('''carpeta = os.path.join(os.environ.get("LOCALAPPDATA",
+        (
+            """carpeta = os.path.join(os.environ.get("LOCALAPPDATA",
                                                    os.path.expanduser("~")),
-                                   "IndieDL", "verificaciones")''',
-         '''if os.name == "nt":
+                                   "IndieDL", "verificaciones")""",
+            """if os.name == "nt":
                 _base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
             else:
                 _base = (os.environ.get("XDG_DATA_HOME")
                          or os.path.join(os.path.expanduser("~"), ".local", "share"))
-            carpeta = os.path.join(_base, "IndieDL", "verificaciones")'''),
+            carpeta = os.path.join(_base, "IndieDL", "verificaciones")""",
+        ),
     ]
     text, n = apply(p.name, text, subs)
     if text != orig:
@@ -307,13 +312,17 @@ def patch_verificacion(p: Path) -> bool:
 def instalar_launcher_linux(here: Path) -> bool:
     destino = here / "SubsSaul.py"
     if destino.exists() and "indiedl-linux-launcher-v1" in destino.read_text(
-            encoding="utf-8", errors="replace"):
+        encoding="utf-8", errors="replace"
+    ):
         print("  - SubsSaul.py: sin cambios (ya es la versión Linux)")
         return True
     fuente = Path(__file__).resolve().with_name("SubsSaul.linux.py")
     if not fuente.is_file():
-        print("  ! SubsSaul.linux.py no encontrado: el launcher de Resolve "
-              "seguirá siendo el de Windows", file=sys.stderr)
+        print(
+            "  ! SubsSaul.linux.py no encontrado: el launcher de Resolve "
+            "seguirá siendo el de Windows",
+            file=sys.stderr,
+        )
         return False
     destino.write_text(fuente.read_text(encoding="utf-8"), encoding="utf-8")
     print("  ok SubsSaul.py: launcher de Resolve adaptado a Linux")
@@ -326,8 +335,11 @@ def instalar_launcher_linux(here: Path) -> bool:
 # dejar una instalación de Linux a medias y silenciosa.
 # ─────────────────────────────────────────────────────────────
 REQUERIDO = {
-    "subtitulos.py": ["pc.set_dpi_aware()", "pc.resolve_scripting_paths()",
-                      "pc.patch_tkinter_dialogs()"],
+    "subtitulos.py": [
+        "pc.set_dpi_aware()",
+        "pc.resolve_scripting_paths()",
+        "pc.patch_tkinter_dialogs()",
+    ],
     "subtitulos_ui.py": ["pc.open_path("],
     "indie_ui.py": ["pc.font_file("],
     "gpu_runtime.py": ["LD_LIBRARY_PATH"],
@@ -335,8 +347,10 @@ REQUERIDO = {
 }
 
 PROHIBIDO = {
-    "subtitulos.py": ["ctypes.windll.shcore.SetProcessDpiAwareness",
-                      'r"C:\\ProgramData\\Blackmagic Design'],
+    "subtitulos.py": [
+        "ctypes.windll.shcore.SetProcessDpiAwareness",
+        'r"C:\\ProgramData\\Blackmagic Design',
+    ],
     "subtitulos_ui.py": ["os.startfile("],
     "indie_ui.py": ['"C:/Windows/Fonts/" + name'],
     "SubsSaul.py": ["pythonw.exe", "LOCALAPPDATA"],
@@ -372,15 +386,18 @@ def verificar(here: Path) -> list[str]:
         try:
             # utf-8-sig: algunos módulos (traduccion_google.py) tienen BOM,
             # que el importador de Python tolera pero compile() no.
-            compile(p.read_text(encoding="utf-8-sig", errors="replace"),
-                    str(p), "exec")
+            compile(p.read_text(encoding="utf-8-sig", errors="replace"), str(p), "exec")
         except SyntaxError as exc:
             problemas.append(f"{p.name}: error de sintaxis ({exc})")
     return problemas
 
 
 def main() -> int:
-    here = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent
+    here = (
+        Path(sys.argv[1]).resolve()
+        if len(sys.argv) > 1
+        else Path(__file__).resolve().parent
+    )
     print(f"Parcheando Indie Now Subtítulos en {here}…\n")
     targets = {
         "subtitulos.py": patch_subtitulos,
@@ -402,8 +419,11 @@ def main() -> int:
         print("\nERROR: la conversión a Linux quedó incompleta:", file=sys.stderr)
         for x in problemas:
             print(f"  - {x}", file=sys.stderr)
-        print("\nRevisá cachyos/subs/parche.py: cambió el código de Windows "
-              "y algún patrón ya no coincide.", file=sys.stderr)
+        print(
+            "\nRevisá cachyos/subs/parche.py: cambió el código de Windows "
+            "y algún patrón ya no coincide.",
+            file=sys.stderr,
+        )
         return 1
     print("\nVerificación: todos los parches aplicados y sintaxis OK.")
     return 0

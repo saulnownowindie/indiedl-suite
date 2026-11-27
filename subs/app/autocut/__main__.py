@@ -1,6 +1,8 @@
 """CLI: python -m autocut --wav ... --words ... --guion ... --salida ..."""
 
 import argparse
+import json
+from pathlib import Path
 
 from .pipeline import run
 
@@ -56,7 +58,39 @@ def main(argv=None):
             "lectura con una toma hablada. La última toma queda como desempate"
         ),
     )
+    p.add_argument(
+        "--mapa",
+        help=(
+            "JSON con tramos (ini, fin) del crudo ya elegidos por el editor "
+            '({"segmentos": [...]}) o el volcado de la timeline con "items"'
+        ),
+    )
+    p.add_argument(
+        "--mapa-tol",
+        type=float,
+        default=1.3,
+        help="margen (s) alrededor de cada tramo del mapa para conservar palabras",
+    )
+    p.add_argument(
+        "--max-gap",
+        type=float,
+        default=0.35,
+        help="fusionar cortes separados por menos de esto (s)",
+    )
     a = p.parse_args(argv)
+    mapa = None
+    if a.mapa:
+        datos = json.loads(Path(a.mapa).read_text(encoding="utf-8"))
+        if isinstance(datos, dict) and "items" in datos:
+            mapa = [
+                [i["fuente_inicio_s"], i["fuente_fin_s"]]
+                for i in datos["items"]
+                if i.get("pista") == "audio" and i.get("fuente_inicio_s") is not None
+            ]
+        elif isinstance(datos, dict):
+            mapa = [[s[0], s[1]] for s in datos.get("segmentos", [])]
+        else:
+            mapa = [[s[0], s[1]] for s in datos]
     r = run(
         a.wav,
         a.words,
@@ -70,6 +104,9 @@ def main(argv=None):
         tarde=a.tarde,
         vol_weight=0.02 if a.volumen else 0.0,
         usar_calidad=a.calidad,
+        mapa=mapa,
+        mapa_tol=a.mapa_tol,
+        max_gap=a.max_gap,
     )
     print(r["informe"])
     print(f"Salida: {a.salida}")

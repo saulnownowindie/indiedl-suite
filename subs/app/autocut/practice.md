@@ -59,6 +59,14 @@ $PY -m autocut.practice --proyecto /ruta/proyecto.drp \
     --crudo /ruta/crudo.wav --guion /ruta/guion.srt \
     --ref /ruta/corte_manual.srt --raiz /tmp/opencode/practice-demo
 
+# Si la edición es una CONCATENACIÓN de trozos (no una compresión uniforme),
+# pasar --mapa para que markers y comparación usen el tiempo de la timeline:
+$PY -m autocut.practice --crudo /ruta/crudo.wav --guion /ruta/guion.srt \
+    --ref /ruta/corte_manual.srt --mapa /ruta/mapa_tiempos.json \
+    --raiz /tmp/opencode/practice-demo
+# mapa_tiempos.json puede ser {"segmentos": [[crudo_ini, crudo_fin, ed_ini], ...]}
+# o el volcado completo de la timeline con "items" y "fps".
+
 # GUI
 $PY autocut_practice_ui.py            # o: ... --dry-run
 ```
@@ -79,8 +87,28 @@ $PY autocut_practice_ui.py            # o: ... --dry-run
   compresión de tiempo (~1,33x), ajustá `escala_tiempo` (p. ej. `1.33`) para
   que los markers caigan donde corresponde. El feedback no cambia este valor
   salvo que lo escribas explícitamente (`escala_tiempo: 1.33`).
-- `max_gap` no es parámetro de `pipeline.run`: se aplica después con
-  `pipeline.unir_huecos`.
+- `max_gap` ya es parámetro de `pipeline.run` (fusiona cortes con hueco menor
+  a ese valor). `practice.py` también lo pasa y además vuelve a aplicar
+  `pipeline.unir_huecos` sobre el resultado para respetar el valor aprendido.
+
+## Ajuste calibrado con `joa`
+
+Con el mapa de los 17 cortes manuales y la transcripción SIN VAD:
+
+```bash
+$PY -m autocut --wav /tmp/opencode/joa_crudo_norm.wav \
+    --words /tmp/opencode/joa_palabras_novad.json \
+    --guion /home/saulgoodman/Documentos/joa.srt \
+    --salida /tmp/opencode/autocut-joa-ajustado \
+    --ref /home/saulgoodman/Documentos/joa.srt \
+    --calidad --mapa /tmp/opencode/joa_mapa_tiempos.json \
+    --gap 0.3 --fin-gap 0.1 --pre 0.1 --post 0.15 --max-gap 1.0
+```
+
+Resultado verificado: **17 cortes**, 16 de 17 tramos manuales coincidentes,
+17 tomas reales, 0 lecturas, 0 problemas de validación y 100 % de texto
+coincidente con el SRT. `mapa_tol=1.3` (por defecto) es el margen con el que
+se conservan palabras cuyo ASR está desfasado respecto del inicio del clip.
 
 ## Seguridad
 

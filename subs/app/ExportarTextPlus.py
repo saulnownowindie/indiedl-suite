@@ -136,6 +136,12 @@ def main(argv=None):
                     help="No leer las pistas de subtítulos nativas de Resolve")
     ap.add_argument("--pistas", default="",
                     help="Solo estas pistas de video, separadas por coma")
+    ap.add_argument("--sin-negrita", action="store_true",
+                    help="Escribir el SRT sin etiquetas <b>")
+    ap.add_argument("--sin-separar", action="store_true",
+                    help="Mantener cada Text+ en un solo cue, sin partirlo en palabras")
+    ap.add_argument("--muletillas", default="",
+                    help="Palabras a descartar, separadas por coma (opt-in)")
     # parse_known_args: el intérprete de scripting de Resolve puede pasar
     # argumentos propios y no queremos que argparse los rechace.
     a, _ = ap.parse_known_args(argv)
@@ -161,7 +167,9 @@ def main(argv=None):
     pistas = {int(x) for x in a.pistas.split(",") if x.strip()} or None
     res = modulo.exportar(
         timeline, fps, tl_start, nombre, proyecto_nombre, str(ruta),
-        incluir_subtitulos=not a.sin_subtitulos, solo_pistas=pistas)
+        incluir_subtitulos=not a.sin_subtitulos, solo_pistas=pistas,
+        negrita=not a.sin_negrita, separar_palabras=not a.sin_separar,
+        muletillas=a.muletillas)
 
     meta = res["meta"]
     log = ruta.parent / "_ultima_exportacion.txt"
@@ -174,7 +182,8 @@ def main(argv=None):
         f"FPS       : {fps} · frame de inicio {tl_start}",
         f"Duración  : {meta['duracion_s']:.3f} s · "
         f"{meta['pistas_video']} pistas de video",
-        f"Text+     : {meta['cues']} cues exportadas · "
+        f"Text+     : {meta.get('cues_exportadas', meta['cues'])} cues en el SRT "
+        f"({meta['cues']} Text+ originales) · "
         f"{meta['clips_descartados']} clips sin texto descartados",
         "",
         "SRT (TU VERSIÓN CORREGIDA, la que hay que pasar al asistente):",
@@ -193,7 +202,7 @@ def main(argv=None):
         '  python comparar_srt.py "generado.srt" "' + str(ruta) + '" \\',
         "      --aplicar-pack --motor whisper",
         "",
-        "El SRT se escribe sin etiquetas <b> y en tiempo relativo al inicio",
+        "El SRT se escribe con <b> por palabra y en tiempo relativo al inicio",
         "de la timeline, igual que el que genera la app: la comparación es directa.",
     ]
     log.write_text("\n".join(lineas) + "\n", encoding="utf-8")

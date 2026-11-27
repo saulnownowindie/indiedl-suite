@@ -145,7 +145,20 @@ class CancelacionTests(unittest.TestCase):
         bw.backend.generar_cancelar()
         self.assertEqual(self._esperar_estado("cancelado"), "cancelado")
         self.assertFalse(self.destino.exists())
-        self.assertFalse(self.destino_txt.exists(), "el TXT parcial no debe guardarse")
+        # N5: un archivo que ya existía antes del job NO se borra al cancelar.
+        self.assertTrue(self.destino_txt.exists(), "un TXT preexistente se conserva")
+
+    def test_cancelar_borra_txt_generado_si_no_existia(self):
+        anterior = bw._cfg_spike.get("txt")
+        self.addCleanup(bw._cfg_spike.__setitem__, "txt", anterior)
+        bw._cfg_spike["txt"] = True
+        motor = MotorLento()
+        self._iniciar(motor)
+        self.assertTrue(motor.inicio.wait(3))
+        bw.backend.generar_cancelar()
+        self.assertEqual(self._esperar_estado("cancelado"), "cancelado")
+        self.assertFalse(self.destino.exists())
+        self.assertFalse(self.destino_txt.exists(), "el TXT nuevo sí se descarta")
 
     def test_job_nuevo_tras_cancel_no_queda_envenenado(self):
         lento = MotorLento()

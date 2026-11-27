@@ -9,7 +9,7 @@ como clips Text+ en una pista de video. Si después se corrigen a mano en
 Resolve (o se reacomodan los tiempos), el SRT en disco ya no representa lo
 que realmente está en la timeline. Este módulo hace el camino inverso:
 lee TODOS los nodos Text+ de TODAS las pistas de video, con su frame de
-entrada/salida, y reconstruye un SRT limpio (sin etiquetas <b>) más un
+entrada/salida, y reconstruye un SRT con <b> por palabra (configurable) más un
 informe con la línea de tiempo entera: pistas, huecos, solapes, duraciones
 y timecodes. Con esos dos archivos se puede comparar contra el SRT
 corregido a mano usando comparar_srt.py.
@@ -41,9 +41,17 @@ import json
 import math
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
-__all__ = ["leer_cues", "exportar", "escribir_srt", "informe_timeline", "tc"]
+__all__ = [
+    "leer_cues",
+    "preparar_cues",
+    "exportar",
+    "escribir_srt",
+    "informe_timeline",
+    "tc",
+]
 
 _RE_ETIQUETA = re.compile(r"<[^>]*>")
 
@@ -274,8 +282,98 @@ def leer_cues(
     return cues, meta
 
 
-def escribir_srt(cues, ruta, negrita=False):
-    """SRT limpio: sin <b> para que la comparación de texto no tenga ruido."""
+def _norm_palabra(texto):
+    """Normaliza para comparar muletillas sin importar acentos ni puntuación."""
+    s = str(texto or "").strip().strip(" \t\r\n.,;:!?¿¡\"'()[]{}<>-–—")
+    s = "".join(
+        c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c)
+    )
+    return s.lower()
+
+
+def _muletillas_a_set(muletillas):
+    if not muletillas:
+        return set()
+    if isinstance(muletillas, str):
+        partes = re.split(r"[,;|]", muletillas)
+    elif isinstance(muletillas, (list, tuple, set)):
+        partes = list(muletillas)
+    elif muletillas is None:
+        partes = []
+    else:
+        partes = [str(muletillas)]
+    return {p for p in (_norm_palabra(x) for x in partes) if p}
+
+
+def preparar_cues(cues, fps, tl_start=0, separar=True, muletillas=None):
+    """Deja un cue por palabra y aplica el filtro OPT-IN de muletillas.
+
+    El reparto se hace en FRAMES enteros, no en segundos: cada cue sigue
+    cayendo exactamente en un frame de la timeline de Resolve. Las palabras
+    se reparten proporcionalmente a su longitud, con al menos 1 frame cada
+    una, y el último cue termina en el frame original.
+    """
+    fps = float(fps or 24.0) or 24.0
+    tl_start = int(tl_start or 0)
+    prohibidas = _muletillas_a_set(muletillas)
+    salida = []
+    for c in cues or []:
+        palabras = str(c.get("texto") or "").split()
+        if prohibidas:
+            palabras = [p for p in palabras if _norm_palabra(p) not in prohibidas]
+        if not palabras:
+            continue
+        if not separar or len(palabras) == 1:
+            item = dict(c)
+            item["texto"] = " ".join(palabras)
+            salida.append(item)
+            continue
+        fi = int(c.get("frame_in", 0))
+        fo = int(max(int(c.get("frame_out", fi + 1)), fi + 1))
+        total = fo - fi
+        n_palabras = len(palabras)
+        if total < n_palabras:
+            # Nunca descartar palabras por falta de frames: se reserva
+            # 1 frame para cada una aunque se extienda un poco el cue.
+            fo = fi + n_palabras
+            total = n_palabras
+        pesos = [max(1, len(p)) for p in palabras]
+        suma_pesos = float(sum(pesos))
+        limites = [0]
+        acum = 0
+        for i, peso in enumerate(pesos[:-1]):
+            acum += peso
+            tope = total - (n_palabras - 1 - i)
+            lim = int(round(total * acum / suma_pesos))
+            limites.append(max(limites[-1] + 1, min(lim, tope)))
+        limites.append(total)
+        for palabra, ini, fin in zip(palabras, limites, limites[1:]):
+            a, b = fi + ini, fi + fin
+            ini_s, fin_s = (a - tl_start) / fps, (b - tl_start) / fps
+            salida.append(
+                {
+                    "n": 0,
+                    "track": c.get("track", 1),
+                    "tipo": c.get("tipo", "Text+"),
+                    "frame_in": a,
+                    "frame_out": b,
+                    "start": round(ini_s, 4),
+                    "end": round(fin_s, 4),
+                    "duracion": round(fin_s - ini_s, 4),
+                    "start_tc": tc(ini_s),
+                    "end_tc": tc(fin_s),
+                    "texto": palabra,
+                    "nombre": palabra,
+                    "editable": c.get("editable", True),
+                }
+            )
+    for n, c in enumerate(salida, 1):
+        c["n"] = n
+    return salida
+
+
+def escribir_srt(cues, ruta, negrita=True):
+    """Escribe el SRT; por defecto cada palabra va entre <b>.</b>"""
     partes = []
     for n, c in enumerate(cues, 1):
         texto = c["texto"] or "…"
@@ -296,8 +394,8 @@ def _densidad(cues, pista, duracion, ancho=76, tipo=None):
         if c["track"] != pista or (tipo and c["tipo"] != tipo):
             continue
         a = max(0, min(ancho - 1, int(c["start"] * escala)))
-        b = max(a, min(ancho - 1, int(c["end"] * escala)))
-        for k in range(a, b + 1):
+        b = max(a + 1, min(ancho - 1, int(c["end"] * escala)))
+        for k in range(a, b):
             celda[k] += 1
     return "".join("▒" if v > 1 else ("#" if v else "·") for v in celda)
 
@@ -319,7 +417,8 @@ def informe_timeline(cues, meta, nombre_timeline="", proyecto=""):
             if meta["pistas_subtitulo"]
             else ""
         ),
-        f"Text+    : {meta['cues']} cues exportadas · "
+        f"Text+    : {meta.get('cues_exportadas', meta['cues'])} cues en el SRT "
+        f"({meta['cues']} Text+ originales) · "
         f"{meta['clips_descartados']} clips sin texto descartados",
         "",
         "MAPA (cada carácter ≈ %.3f s; '#' texto, '▒' solape, '·' hueco)" % (dur / 76),
@@ -378,9 +477,15 @@ def informe_timeline(cues, meta, nombre_timeline="", proyecto=""):
         )
     L += [
         "",
-        "El SRT asociado se escribió SIN etiquetas <b> para poder compararlo "
-        "directamente con el SRT corregido (comparar_srt.py).",
+        "El SRT se escribió "
+        + ("CON etiquetas <b> " if meta.get("srt_negrita", True) else "SIN etiquetas <b> ")
+        + ("y con una palabra por cue."
+           if meta.get("srt_separar_palabras", True)
+           else "y con el texto original de cada Text+."),
     ]
+    if meta.get("palabras_filtradas"):
+        L.append(f"Muletillas descartadas: {meta['palabras_filtradas']} (config 'muletillas').")
+    L.append("comparar_srt.py ignora el markup, así que <b> no ensucia la comparación.")
     return "\n".join(L) + "\n"
 
 
@@ -394,6 +499,9 @@ def exportar(
     incluir_subtitulos=True,
     solo_pistas=None,
     incluir_vacios=False,
+    negrita=True,
+    separar_palabras=True,
+    muletillas=None,
 ):
     """Exporta SRT + informe .timeline.txt + datos .timeline.json.
 
@@ -409,10 +517,23 @@ def exportar(
     )
     if not ruta_srt:
         raise ValueError("Falta la ruta del SRT de salida.")
+    prohibidas = _muletillas_a_set(muletillas)
+    meta["palabras_filtradas"] = sum(
+        1
+        for c in cues
+        for p in str(c.get("texto") or "").split()
+        if _norm_palabra(p) in prohibidas
+    )
+    cues = preparar_cues(
+        cues, meta["fps"], meta["tl_start_frame"], separar_palabras, muletillas
+    )
+    meta["srt_negrita"] = bool(negrita)
+    meta["srt_separar_palabras"] = bool(separar_palabras)
+    meta["cues_exportadas"] = len(cues)
     base = Path(ruta_srt).with_suffix("")
     ruta_txt = str(base) + ".timeline.txt"
     ruta_json = str(base) + ".timeline.json"
-    escribir_srt(cues, ruta_srt)
+    escribir_srt(cues, ruta_srt, negrita=negrita)
     informe = informe_timeline(cues, meta, tl_name, proyecto)
     Path(ruta_txt).write_text(informe, encoding="utf-8")
     Path(ruta_json).write_text(
@@ -490,6 +611,12 @@ def main(argv=None):
     ap.add_argument(
         "--pistas", default="", help="Solo estas pistas de video, separadas por coma"
     )
+    ap.add_argument("--sin-negrita", action="store_true",
+                    help="Escribir el SRT sin etiquetas <b>")
+    ap.add_argument("--sin-separar", action="store_true",
+                    help="Mantener cada Text+ en un solo cue, sin partirlo en palabras")
+    ap.add_argument("--muletillas", default="",
+                    help="Palabras a descartar, separadas por coma (opt-in)")
     a = ap.parse_args(argv)
     _, project, timeline = _conectar()
     pistas = {int(x) for x in a.pistas.split(",") if x.strip()} or None
@@ -502,8 +629,11 @@ def main(argv=None):
         a.salida,
         incluir_subtitulos=not a.sin_subtitulos,
         solo_pistas=pistas,
+        negrita=not a.sin_negrita,
+        separar_palabras=not a.sin_separar,
+        muletillas=a.muletillas,
     )
-    print(f"{res['meta']['cues']} cues exportadas en {res['srt']}")
+    print(f"{res['meta']['cues_exportadas']} cues exportados en {res['srt']}")
     print(f"Mapa de timeline: {res['txt']}")
     return 0
 

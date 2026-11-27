@@ -52,15 +52,23 @@ def main():
     )
 
     # Handle de la solicitud: /org/freedesktop/portal/desktop/request/<sender>/<token>
+    # NOTA: el handle REAL lo devuelve OpenFile. No nos fiemos del que armamos
+    # a mano: si no coincide, la señal Response nunca llega y el diálogo se
+    # queda colgado para siempre (la ventana de la app queda oculta).
     sender = bus.get_unique_name()[1:].replace(".", "_").replace("-", "_")
     token = "tk%d" % (abs(hash((titulo, os.getpid()))) % 10**9)
-    handle = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
+    handle_estimado = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
 
-    elegida = {"path": ""}
+    elegida = {"path": "", "handle": ""}
     loop = GLib.MainLoop()
 
     def responder(conn, sender_name, object_path, interface, signal, params, *_):
-        if object_path != handle or signal != "Response":
+        if signal != "Response":
+            return
+        # Aceptamos la respuesta del handle real devuelto por OpenFile.
+        # Antes de que llegue ese valor usamos el estimado como referencia.
+        esperado = elegida["handle"] or handle_estimado
+        if object_path != esperado:
             return
         codigo, resultados = params
         if codigo == 0:
@@ -69,11 +77,13 @@ def main():
                 elegida["path"] = a_ruta(str(uris[0]))
         loop.quit()
 
+    # object_path=None: escuchamos Response en CUALQUIER ruta y filtramos en el
+    # callback. Así nunca perdemos la señal por un handle mal construido.
     suscripcion = bus.signal_subscribe(
         None,
         "org.freedesktop.portal.Request",
         "Response",
-        handle,
+        None,
         None,
         Gio.DBusSignalFlags.NONE,
         responder,
@@ -83,7 +93,7 @@ def main():
         loop.quit()
         return False
 
-    GLib.timeout_add_seconds(600, expirar)
+    GLib.timeout_add_seconds(90, expirar)
 
     opciones = {
         "directory": GLib.Variant("b", True),
@@ -93,13 +103,17 @@ def main():
     opciones["current_folder"] = GLib.Variant("ay", os.fsencode(inicial) + b"\0")
 
     try:
-        proxy.call_sync(
+        ret = proxy.call_sync(
             "OpenFile",
             GLib.Variant("(ssa{sv})", ("", token, opciones)),
             Gio.DBusCallFlags.NONE,
-            -1,
+            5000,
             None,
         )
+        try:
+            elegida["handle"] = str(ret.unpack()[0])
+        except Exception:
+            elegida["handle"] = handle_estimado
         loop.run()
     except Exception as exc:
         print(f"Portal FileChooser falló: {exc}", file=sys.stderr)
@@ -114,7 +128,8 @@ def main():
     if ruta and os.path.isdir(ruta):
         print(ruta)
         return 0
-    return 1
+    # 1 = canceló, 4 = se acabó el tiempo esperando la respuesta del portal.
+    return 4 if not ruta else 1
 
 
 if __name__ == "__main__":

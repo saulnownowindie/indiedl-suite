@@ -14,7 +14,8 @@ use tauri::Manager;
 
 use commands::{
     actualizar_opciones, cancelar, config, generar, generar_estado, health, opciones, pistas,
-    plantillas, reconectar, seleccionar_guion, timeline, BridgeState,
+    plantillas, reconectar, seleccionar_destino, seleccionar_guion, timeline,
+    BridgeState,
 };
 
 /// Mata el bridge al salir. El bridge, a su vez, cierra su worker al morir;
@@ -248,7 +249,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             generar,
             generar_estado,
             cancelar,
-            seleccionar_guion
+            seleccionar_guion,
+            seleccionar_destino
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Subs Now · Subtitulación");

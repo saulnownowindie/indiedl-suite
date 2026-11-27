@@ -4,7 +4,8 @@
 - Escucha únicamente en 127.0.0.1.
 - Whitelist: GET /health|/config|/opciones|/timeline|/pistas|/plantillas|/generar_estado
   y POST /opciones (sólo memoria del worker), /archivos (copia un guion al
-  sandbox y devuelve un handle opaco), /reconectar (reinicia el worker para
+  sandbox y devuelve un handle opaco), /destino (valida una carpeta de salida
+  y devuelve un handle opaco), /reconectar (reinicia el worker para
   volver a enlazar Resolve), /generar (escribe el SRT de prueba) y /cancelar
   (cancelación cooperativa; NUNCA reinicia el worker).
   Cualquier otro método o path devuelve 405/404.
@@ -245,6 +246,61 @@ def _validar_y_copiar_guion(ruta_texto):
     return handle, ext, size
 
 
+def _validar_destino(ruta_texto):
+    """Valida una carpeta de salida sin copiar nada y sin devolver su ruta."""
+    texto = str(ruta_texto or "")
+    if not texto or not os.path.isabs(texto):
+        raise GuionError("archivo_invalido")
+    ruta = Path(texto)
+    actual = Path("/")
+    for parte in ruta.parts[1:]:
+        actual = actual / parte
+        try:
+            est = actual.lstat()
+        except OSError:
+            raise GuionError("archivo_inexistente")
+        if statmod.S_ISLNK(est.st_mode):
+            raise GuionError("archivo_simlink")
+    try:
+        est = ruta.stat()
+    except OSError:
+        raise GuionError("archivo_inexistente")
+    if not statmod.S_ISDIR(est.st_mode):
+        raise GuionError("archivo_no_regular")
+    if est.st_mode & 0o022:
+        raise GuionError("archivo_invalido")
+    handle = "d-" + secrets.token_hex(16)
+    sonda = ruta / f".indie-destino-{handle}"
+    try:
+        fd = os.open(
+            str(sonda),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC,
+            0o600,
+        )
+        os.close(fd)
+        os.unlink(sonda)
+    except (OSError, ValueError):
+        raise GuionError("archivo_invalido")
+
+    def info(nombre):
+        archivo = ruta / nombre
+        try:
+            return archivo.is_file(), int(archivo.stat().st_size)
+        except OSError:
+            return False, 0
+
+    srt_existe, srt_bytes = info("generado_prueba.srt")
+    txt_existe, txt_bytes = info("generado_prueba_transcripcion.txt")
+    return (
+        handle,
+        ruta.name or "carpeta",
+        srt_existe,
+        srt_bytes,
+        txt_existe,
+        txt_bytes,
+    )
+
+
 def _abrir_log():
     """Log rotado del worker; NUNCA se expone al WebView ni contiene el token."""
     global _log_worker
@@ -408,13 +464,14 @@ def _estado_error(payload: dict) -> int:
     codigo = str(payload.get("code") or "")
     if codigo in {
         "job_en_curso",
+        "destino_sobrescritura_no_confirmada",
         "job_no_activo",
         "job_ya_terminado",
         "handle_duplicado",
         "demasiados_archivos",
     } or "job_en_curso" in str(payload.get("message") or ""):
         return 409
-    if codigo == "guion_handle_desconocido":
+    if codigo in {"guion_handle_desconocido", "destino_handle_desconocido"}:
         return 404
     if codigo in {
         "ValueError",
@@ -430,6 +487,7 @@ def _estado_error(payload: dict) -> int:
         "archivo_contenido_invalido",
         "handle_invalido",
         "kind_no_permitido",
+        "destino_no_cargado",
     }:
         return 400
     return 503
@@ -486,7 +544,7 @@ class Manejador(BaseHTTPRequestHandler):
                 },
             )
             return
-        if ruta in {"/cancelar", "/archivos"}:
+        if ruta in {"/cancelar", "/archivos", "/destino"}:
             self._no_permitido()
             return
         metodo = METODOS.get(ruta)
@@ -585,6 +643,70 @@ class Manejador(BaseHTTPRequestHandler):
                     },
                 )
             return
+        if ruta == "/destino":
+            datos, error = self._cuerpo()
+            if error:
+                self.close_connection = True
+                self._salir(400, {"code": "cuerpo_invalido", "message": error})
+                return
+            if (
+                datos is None
+                or set(datos) != {"dir"}
+                or not isinstance(datos["dir"], str)
+            ):
+                self._salir(
+                    400,
+                    {
+                        "code": "archivo_invalido",
+                        "message": "sólo se acepta una carpeta",
+                    },
+                )
+                return
+            with _worker_lock:
+                try:
+                    (
+                        handle,
+                        nombre,
+                        srt_existe,
+                        srt_bytes,
+                        txt_existe,
+                        txt_bytes,
+                    ) = _validar_destino(datos["dir"])
+                except GuionError as exc:
+                    self._salir(
+                        400, {"code": exc.codigo, "message": "carpeta no aceptada"}
+                    )
+                    return
+                ok, payload = _llamworker(
+                    "registrar_destino",
+                    {"kind": "destino", "handle": handle, "dir": datos["dir"]},
+                )
+            if ok:
+                # Ni la ruta elegida ni su contenido: sólo el handle y si ya
+                # hay archivos que podrían sobrescribirse.
+                self._salir(
+                    200,
+                    {
+                        "ok": True,
+                        "result": {
+                            "handle": handle,
+                            "nombre": nombre,
+                            "srt_existe": srt_existe,
+                            "srt_bytes": srt_bytes,
+                            "txt_existe": txt_existe,
+                            "txt_bytes": txt_bytes,
+                        },
+                    },
+                )
+            else:
+                self._salir(
+                    _estado_error(payload),
+                    {
+                        "code": payload.get("code", "error"),
+                        "message": _sanitizar(payload.get("message")),
+                    },
+                )
+            return
         if ruta == "/reconectar":
             self._descartar_cuerpo()
             ok, payload = _reconectar()
@@ -658,7 +780,7 @@ class Manejador(BaseHTTPRequestHandler):
             405,
             {
                 "code": "metodo_no_permitido",
-                "message": "sólo GET y POST /opciones|/archivos|/generar|/cancelar",
+                "message": "sólo GET y POST /opciones|/archivos|/destino|/generar|/cancelar",
             },
         )
 

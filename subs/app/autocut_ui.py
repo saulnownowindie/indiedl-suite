@@ -11,11 +11,12 @@ import re
 import threading
 import traceback
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
 
 import tkinter as tk
 
 import indie_ui as iu
+import selector_archivos as sel
 from autocut import pipeline, transcribir
 
 try:
@@ -195,41 +196,59 @@ class AutoCutApp:
         ).pack(side="right")
 
     # ── selección de archivos ──────────────────────────────────
+    def _cancelado(self):
+        self.v_status.set("Cancelado: volvemos al menú, no cambió nada.")
+        self._log("Selector cancelado: los archivos quedaron como estaban.")
+
     def _elegir_raw(self):
-        p = filedialog.askopenfilename(
-            title="Grabación cruda",
-            filetypes=[
+        p = sel.elegir_archivo(
+            "Grabación cruda",
+            [
                 ("Audio o vídeo", "*.wav *.mp4 *.mkv *.mov *.flac *.mp3"),
                 ("Todos", "*.*"),
             ],
+            self.v_raw.get(),
+            self.root,
         )
         if not p:
+            self._cancelado()
             return
         self.v_raw.set(p)
         if not self.v_out.get():
             self.v_out.set(str(Path(p).with_name(Path(p).stem + "_Cortes-Auto")))
 
     def _elegir_guion(self):
-        p = filedialog.askopenfilename(
-            title="Guion (SRT)", filetypes=[("Subtítulos", "*.srt"), ("Todos", "*.*")]
+        p = sel.elegir_archivo(
+            "Guion (SRT)",
+            [("Subtítulos", "*.srt"), ("Todos", "*.*")],
+            self.v_guion.get(),
+            self.root,
         )
         if p:
             self.v_guion.set(p)
             if not self.v_out.get():
                 self.v_out.set(str(Path(p).with_name(Path(p).stem + "_Cortes-Auto")))
+        else:
+            self._cancelado()
 
     def _elegir_ref(self):
-        p = filedialog.askopenfilename(
-            title="SRT de referencia",
-            filetypes=[("Subtítulos", "*.srt"), ("Todos", "*.*")],
+        p = sel.elegir_archivo(
+            "SRT de referencia",
+            [("Subtítulos", "*.srt"), ("Todos", "*.*")],
+            self.v_ref.get(),
+            self.root,
         )
         if p:
             self.v_ref.set(p)
+        else:
+            self._cancelado()
 
     def _elegir_salida(self):
-        p = filedialog.askdirectory(title="Carpeta de salida")
+        p = sel.elegir_carpeta("Carpeta de salida", self.v_out.get(), self.root)
         if p:
             self.v_out.set(p)
+        else:
+            self._cancelado()
 
     # ── motor ──────────────────────────────────────────────────
     def _iniciar(self):
@@ -344,6 +363,9 @@ class AutoCutApp:
 
             subprocess.Popen(["xdg-open", carpeta])
 
+    def cerrar(self):
+        self.root.destroy()
+
     # ── arrastrar y soltar ─────────────────────────────────────
     def _soltar(self, datos):
         """Archivos arrastrados: crudo → busca guion y arranca solo."""
@@ -427,8 +449,26 @@ def _cues(path):
     except OSError:
         return 10**9
 
-    def cerrar(self):
-        self.root.destroy()
+
+def _registrar_dnd(root, app):
+    """Registra arrastrar-y-soltar en la ventana y en todos sus controles."""
+    if not tkdnd:
+        return
+    pendientes, vistos = [root], set()
+    while pendientes:
+        widget = pendientes.pop()
+        if str(widget) in vistos:
+            continue
+        vistos.add(str(widget))
+        try:
+            widget.drop_target_register(tkdnd.DND_FILES)
+            widget.dnd_bind("<<Drop>>", lambda ev: app._soltar(ev.data))
+        except Exception:
+            pass
+        try:
+            pendientes.extend(widget.winfo_children())
+        except Exception:
+            pass
 
 
 def main():
@@ -436,9 +476,7 @@ def main():
     iu.init_fonts(root)
     root.withdraw()
     app = AutoCutApp(root)
-    if tkdnd:
-        root.drop_target_register(tkdnd.DND_FILES)
-        root.dnd_bind("<<Drop>>", lambda ev: app._soltar(ev.data))
+    _registrar_dnd(root, app)
     root.protocol("WM_DELETE_WINDOW", app.cerrar)
     root.update_idletasks()
     root.deiconify()

@@ -21,6 +21,7 @@ from pathlib import Path
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "IndieDL" / "subs"
 LOG = APP_DIR / "lanzador.log"
 ERRLOG = APP_DIR / "lanzador_error.log"
+BOOTLOG = APP_DIR / "subtitulos.log"  # donde `_mark('ready')` escribe
 
 EXE_NUEVO = APP_DIR / "dist" / "IndieNow-Subtitulos" / "IndieNow-Subtitulos.exe"
 EXE_VIEJO = APP_DIR / "IndieNow-Subtitulos-Ancho" / "IndieNow-Subtitulos-Ancho.exe"
@@ -28,10 +29,18 @@ SCRIPT = APP_DIR / "subtitulos.py"
 
 PYTHONW_CANDIDATES = [
     APP_DIR.parent / "venv" / "Scripts" / "pythonw.exe",  # instalación actual
-    APP_DIR / ".venv" / "Scripts" / "pythonw.exe",        # instalación vieja
+    APP_DIR / ".venv" / "Scripts" / "pythonw.exe",  # instalación vieja
     APP_DIR / "venv" / "Scripts" / "pythonw.exe",
-    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / "Python312" / "pythonw.exe",
-    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / "Python311" / "pythonw.exe",
+    Path(os.environ.get("LOCALAPPDATA", ""))
+    / "Programs"
+    / "Python"
+    / "Python312"
+    / "pythonw.exe",
+    Path(os.environ.get("LOCALAPPDATA", ""))
+    / "Programs"
+    / "Python"
+    / "Python311"
+    / "pythonw.exe",
 ]
 
 
@@ -71,14 +80,15 @@ def _avisar(mensaje):
     _console("ERROR: " + mensaje)
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(
-            None, mensaje, "Indie Now - Subtítulos", 0x10)
+
+        ctypes.windll.user32.MessageBoxW(None, mensaje, "Indie Now - Subtítulos", 0x10)
         return
     except Exception:
         pass
     try:
         import tkinter as tk
         from tkinter import messagebox
+
         raiz = tk.Tk()
         raiz.withdraw()
         try:
@@ -129,7 +139,8 @@ def main():
             _log("ERROR: no se encontró ejecutable ni Python.\n" + detalle)
             _avisar(
                 "Indie Now no está instalado o no se encontró cómo iniciarlo.\n\n"
-                "Buscado en:\n" + detalle)
+                "Buscado en:\n" + detalle
+            )
             return 1
 
     args = [str(target)]
@@ -146,7 +157,8 @@ def main():
                 pass
         error_file = open(ERRLOG, "ab")
         error_file.write(
-            ("\n===== %s =====\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode("utf-8"))
+            ("\n===== %s =====\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode("utf-8")
+        )
         error_file.flush()
     except Exception:
         error_file = None
@@ -174,10 +186,25 @@ def main():
 
     _log(f"Proceso iniciado: {proc.pid}")
 
-    # Si se cae en los primeros segundos, avisamos con el error real.
-    limite = time.time() + 3.0
+    # Si se cae apenas abre, avisamos con el error real. Esperamos a la
+    # señal real de "boot ready" del propio proceso (subtitulos.log, no
+    # lanzador.log), leyendo SOLO lo escrito desde que se lanzó para no
+    # confundir un mark viejo. Tope de 2 s; antes se dormían 3 s fijos.
+    try:
+        offset_boot = BOOTLOG.stat().st_size if BOOTLOG.is_file() else 0
+    except OSError:
+        offset_boot = 0
+    limite = time.time() + 2.0
     while time.time() < limite and proc.poll() is None:
-        time.sleep(0.1)
+        try:
+            with BOOTLOG.open("rb") as fh:
+                fh.seek(offset_boot)
+                listo = b"boot ready" in fh.read()
+        except OSError:
+            listo = False
+        if listo:
+            break
+        time.sleep(0.05)
 
     if proc.poll() is not None:
         codigo = proc.returncode
@@ -187,8 +214,7 @@ def main():
         if detalle:
             mensaje += "\nÚltimas líneas del registro:\n\n" + detalle[-1500:]
         else:
-            mensaje += ("\nNo dejó mensaje. Revisá:\n"
-                        + str(ERRLOG) + "\n" + str(LOG))
+            mensaje += "\nNo dejó mensaje. Revisá:\n" + str(ERRLOG) + "\n" + str(LOG)
         _avisar(mensaje)
         return 1
 

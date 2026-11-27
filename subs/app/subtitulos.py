@@ -31,6 +31,12 @@ import mezcla_audio
 import gpu_runtime
 import traduccion_google as tg
 from subtitulos_ui import SubtitulosApp
+from estilos_textplus import (
+    aplicar_intercalado,
+    aplicar_write_on,
+    leer_opciones,
+    limpiar_marcas,
+)
 
 try:
     import ctypes
@@ -40,12 +46,18 @@ except Exception:
     pass
 
 
-CONFIG_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "subtitulos_config.json"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# El sidecar Tauri puede redirigir estas rutas ANTES de importar el módulo.
+# Sin variables de entorno el comportamiento es exactamente el de siempre.
+CONFIG_FILE = os.environ.get("SUBS_CONFIG_FILE") or os.path.join(
+    BASE_DIR, "subtitulos_config.json"
 )
-LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "subtitulos.log")
-CACHE_TRAD_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "traducciones_cache.json"
+LOG_FILE = os.environ.get("SUBS_LOG_FILE") or os.path.join(BASE_DIR, "subtitulos.log")
+CACHE_TRAD_FILE = os.environ.get("SUBS_CACHE_TRAD_FILE") or os.path.join(
+    BASE_DIR, "traducciones_cache.json"
+)
+LOCK_FILE = os.environ.get("SUBS_LOCK_FILE") or os.path.join(
+    BASE_DIR, ".subtitulos.lock"
 )
 
 MODEL = "large-v3-turbo"
@@ -94,6 +106,12 @@ NOMBRES_IDIOMA = {
 }
 IDIOMAS_VALIDOS = ("auto",) + tuple(NOMBRES_IDIOMA)
 ESTILOS_TRAD = ("palabras", "frases")
+# Subtitulación original (no traducción): cuántas palabras por cue.
+PALABRAS_POR_CUE_VALIDOS = (1, 2, 3, 4)  # 4 = unión inteligente de conectores
+# Al agrupar 2 o 3 palabras, se corta antes si hay una pausa larga o el cue
+# se hace demasiado largo. Evita pegar palabras separadas por varios segundos.
+MAX_PAUSA_GRUPO_S = 0.8
+MAX_DUR_GRUPO_S = 3.0
 
 
 def _log(msg):
@@ -178,6 +196,9 @@ def cargar_config():
         "guion": "",
         "srt": "",
         "plantilla": SOLO,
+        # Si se elige una plantilla acá, el write-on solo se aplica a ella
+        # (y solo a cues de más de una palabra). Vacío = sin máquina de escribir.
+        "plantilla_maquina_escribir": "",
         "pistas": [1],
         "rango": "inout",
         "subs": True,
@@ -188,10 +209,49 @@ def cargar_config():
         "traducir": False,
         "idioma_destino": "es",
         "estilo_trad": "palabras",
+        # Subtitulación original: 1, 2 o 3 palabras por cue; 4 une
+        # conectores de forma inteligente (la pista traducida sigue con
+        # 'estilo_trad').
+        "palabras_por_cue": 1,
+        # El modo 4 aprende conectores de los SRT corregidos del disco.
+        "diccionario_dinamico": True,
+        "diccionario_srt_dirs": [
+            "/mnt/SSD500/2026",
+            "/home/saulgoodman/Documentos",
+        ],
+        # Reemplazos palabra-por-palabra aprendidos de correcciones manuales.
+        # Solo se aplican con --aplicar-pack y filtros estrictos; nunca
+        # cambian tiempos ni tocan números.
+        "reemplazos": [],
+        # Automatizaciones seguras aprendidas de correcciones manuales:
+        # frames exactos + recorte al fin de timeline; y 'al la' -> 'a la'.
+        "cuantizar_frames": True,
+        "corregir_gramatica": True,
+        # Duración mínima de cada cue: se estira usando el hueco vecino sin
+        # solapar. 0.0 desactiva el estirado (comportamiento clásico).
+        "duracion_min_cue_s": 0.6,
         # Calibración de tiempos por motor. 0.0 = sin ajuste. Se calcula con
         # comparar_srt.py --aplicar-offset a partir de un SRT corregido.
+        # 'offset' es corrección constante; 'deriva' es lo que se suma extra
+        # al FINAL de la línea (compensa desfase que crece con el tiempo).
         "offset_parakeet_s": 0.0,
         "offset_whisper_s": 0.0,
+        "deriva_parakeet_s": 0.0,
+        "deriva_whisper_s": 0.0,
+        # Forced alignment MMS (opcional, local, CC BY-NC 4.0). Alinea el
+        # texto corregido contra el audio para afinar palabra por palabra.
+        "usar_forced_alignment": False,
+        "modelo_forced_alignment": "",
+        # Efectos opcionales de Text+. 0.0 / False = comportamiento clásico.
+        "write_on_pct": 0.0,
+        "intercalado_activo": False,
+        "intercalado_delim": "*",
+        "intercalado_font_a": "",
+        "intercalado_style_a": "",
+        "intercalado_font_b": "Inter",
+        "intercalado_style_b": "Regular",
+        "intercalado_size_a": "",
+        "intercalado_size_b": "",
     }
     datos = {}
     try:
@@ -228,31 +288,114 @@ def cargar_config():
         cfg["idioma_destino"] = "es"
     if cfg.get("estilo_trad") not in ESTILOS_TRAD:
         cfg["estilo_trad"] = "palabras"
+    try:
+        n_palabras = int(str(cfg.get("palabras_por_cue", 1)).strip())
+    except (TypeError, ValueError):
+        n_palabras = 1
+    cfg["palabras_por_cue"] = (
+        n_palabras if n_palabras in PALABRAS_POR_CUE_VALIDOS else 1
+    )
+    try:
+        from aprendizaje import normalizar_reglas
+
+        cfg["reemplazos"] = normalizar_reglas(cfg.get("reemplazos") or [])
+    except Exception:
+        cfg["reemplazos"] = []
+    cfg["cuantizar_frames"] = bool(cfg.get("cuantizar_frames", True))
+    cfg["corregir_gramatica"] = bool(cfg.get("corregir_gramatica", True))
+    cfg["diccionario_dinamico"] = bool(cfg.get("diccionario_dinamico", True))
+    dirs_cfg = cfg.get("diccionario_srt_dirs")
+    cfg["diccionario_srt_dirs"] = (
+        [str(d) for d in dirs_cfg if str(d).strip()]
+        if isinstance(dirs_cfg, (list, tuple))
+        else ["/mnt/SSD500/2026", "/home/saulgoodman/Documentos"]
+    )
     cfg["traducir"] = bool(cfg.get("traducir"))
+    cfg["plantilla_maquina_escribir"] = str(
+        cfg.get("plantilla_maquina_escribir") or ""
+    ).strip()
     cfg["usar_parakeet"] = bool(cfg.get("usar_parakeet", True))
+    cfg["usar_forced_alignment"] = bool(cfg.get("usar_forced_alignment", False))
+    cfg["modelo_forced_alignment"] = str(cfg.get("modelo_forced_alignment") or "")
+    try:
+        dur_min = float(cfg.get("duracion_min_cue_s", 0.6) or 0.0)
+    except (TypeError, ValueError):
+        dur_min = 0.6
+    cfg["duracion_min_cue_s"] = (
+        max(0.0, min(3.0, dur_min)) if math.isfinite(dur_min) else 0.0
+    )
     for clave in ("offset_parakeet_s", "offset_whisper_s"):
         try:
             valor = float(cfg.get(clave, 0.0) or 0.0)
         except (TypeError, ValueError):
             valor = 0.0
         cfg[clave] = max(-2.0, min(2.0, valor)) if math.isfinite(valor) else 0.0
+    for clave in ("deriva_parakeet_s", "deriva_whisper_s"):
+        try:
+            valor = float(cfg.get(clave, 0.0) or 0.0)
+        except (TypeError, ValueError):
+            valor = 0.0
+        cfg[clave] = max(-5.0, min(5.0, valor)) if math.isfinite(valor) else 0.0
     return cfg
 
 
-def _offset_motor(cfg):
-    """Corrección de tiempos calibrada para el motor que realmente corrió."""
+def _calibracion_motor(cfg):
+    """Devuelve (offset, deriva, clave_offset, clave_deriva) del motor usado."""
     usado = str(globals().get("_motor_usado") or "").lower()
     if "parakeet" in usado:
-        clave = "offset_parakeet_s"
+        motor = "parakeet"
     elif "whisper" in usado:
-        clave = "offset_whisper_s"
+        motor = "whisper"
     else:  # VAD sin voz, fallback u otra situación: respetar lo pedido.
-        clave = (
-            "offset_parakeet_s"
-            if cfg.get("usar_parakeet", True)
-            else "offset_whisper_s"
-        )
-    return float(cfg.get(clave, 0.0) or 0.0), clave
+        motor = "parakeet" if cfg.get("usar_parakeet", True) else "whisper"
+    clave = f"offset_{motor}_s"
+    clave_deriva = f"deriva_{motor}_s"
+    return (
+        float(cfg.get(clave, 0.0) or 0.0),
+        float(cfg.get(clave_deriva, 0.0) or 0.0),
+        clave,
+        clave_deriva,
+    )
+
+
+def _offset_motor(cfg):
+    """Compatibilidad: solo el offset calibrado (ver _calibracion_motor)."""
+    offset, _deriva, clave, _clave_deriva = _calibracion_motor(cfg)
+    return offset, clave
+
+
+def aplicar_calibracion(palabras, offset=0.0, deriva=0.0):
+    """Aplica offset constante + deriva lineal creciente hasta el final.
+
+    La corrección en el instante t es ``offset + deriva * t / t_ref``, donde
+    t_ref es el final de la última palabra. Así un desfase que crece de
+    0.35 s al inicio a 0.90 s al final se corrige con offset=0.35 y
+    deriva=0.55, sin tocar los tiempos relativos entre palabras.
+    """
+    if not palabras or (not offset and not deriva):
+        return palabras
+    try:
+        t_ref = max(float(w[2]) for w in palabras)
+    except (TypeError, ValueError, IndexError):
+        return palabras
+    if t_ref <= 0:
+        return palabras
+    out = []
+    for w in palabras:
+        try:
+            t = float(w[1])
+        except (TypeError, ValueError, IndexError):
+            out.append(w)
+            continue
+        corr = float(offset) + float(deriva) * (t / t_ref)
+        dur_original = max(0.0, float(w[2]) - float(w[1]))
+        nueva = list(w)
+        # Aunque el offset sea negativo y pegue el inicio en 0, se conserva
+        # la duración original de la palabra.
+        nueva[1] = max(0.0, float(w[1]) + corr)
+        nueva[2] = nueva[1] + dur_original
+        out.append(nueva)
+    return out
 
 
 def guardar_config(cfg):
@@ -620,12 +763,46 @@ def _factor_velocidad_item(item):
         return 1.0, reversa, False
 
 
-def _mapear_intervalo_audio(item, a, b, fps):
+def _duracion_media_segundos(media_pool_item, fps):
+    """Duración del archivo fuente en segundos desde GetClipProperty('Duration').
+
+    Resolve la devuelve como timecode ``HH:MM:SS;FF``; también acepta
+    ``HH:MM:SS`` o un número de segundos.
+    """
+    try:
+        valor = media_pool_item.GetClipProperty("Duration")
+    except Exception:
+        return None
+    if isinstance(valor, bool) or valor is None:
+        return None
+    try:
+        if isinstance(valor, (int, float)):
+            total = float(valor)
+        else:
+            partes = str(valor).strip().replace(",", ".").replace(";", ":").split(":")
+            if len(partes) == 4:
+                h, m, s, f = (float(x) for x in partes)
+                total = h * 3600.0 + m * 60.0 + s + f / float(fps)
+            elif len(partes) == 3:
+                h, m, s = (float(x) for x in partes)
+                total = h * 3600.0 + m * 60.0 + s
+            elif len(partes) == 1:
+                total = float(partes[0])
+            else:
+                return None
+    except (TypeError, ValueError):
+        return None
+    return total if math.isfinite(total) and total > 0 else None
+
+
+def _mapear_intervalo_audio(item, a, b, fps, media_pool_item=None):
     """Mapea un intervalo de timeline a tiempo fuente, contemplando retime.
 
     `GetSourceStartTime/EndTime` están en segundos de la fuente; `GetSpeed`
-    devuelve el porcentaje de reproducción de Resolve. Si el API no expone los
-    tiempos fuente, se conserva el cálculo compatible con clips a 1x.
+    devuelve el porcentaje de reproducción de Resolve. En MP4/MOV con timecode
+    de cámara esos tiempos son el timecode absoluto (p. ej. 61448 s ≈ 17 h),
+    no un offset dentro del archivo: se validan contra la duración del media y,
+    si no encajan, se usa `GetLeftOffset()/fps` como offset real para FFmpeg.
     """
     fps = float(fps)
     if not math.isfinite(fps) or fps <= 0:
@@ -641,23 +818,56 @@ def _mapear_intervalo_audio(item, a, b, fps):
     try:
         source_start = float(item.GetSourceStartTime())
     except Exception:
-        source_start = float(item.GetLeftOffset()) / fps
+        source_start = None
     try:
         source_end = float(item.GetSourceEndTime())
-        if source_end < source_start:
-            reverse = True
     except Exception:
+        source_end = None
+
+    if media_pool_item is None:
+        try:
+            media_pool_item = item.GetMediaPoolItem()
+        except Exception:
+            media_pool_item = None
+    duracion_media = (
+        _duracion_media_segundos(media_pool_item, fps)
+        if media_pool_item is not None
+        else None
+    )
+    margen = 1.0  # tolerancia por redondeo de frames en el timecode
+    limite = duracion_media + margen if duracion_media is not None else 86400.0
+    valida = (
+        source_start is not None
+        and -margen <= source_start <= limite
+        and (source_end is None or source_end <= limite)
+    )
+
+    if valida:
+        if source_end is not None and source_end < source_start:
+            reverse = True
+    else:
+        # Timecode de cámara fuera de rango: GetLeftOffset son los frames
+        # recortados desde el inicio real del archivo, lo que FFmpeg usa en -ss.
+        _log(
+            "[audio] source_start fuera de rango "
+            f"({source_start!r}s, duración media {duracion_media!r}s); "
+            "usando GetLeftOffset como offset"
+        )
+        try:
+            source_start = float(item.GetLeftOffset()) / fps
+        except Exception:
+            source_start = 0.0
         source_end = None
 
     # Si una versión del API no expone GetSpeed, se infiere el factor medio
     # del tramo fuente. Si GetSpeed sí lo proporciona, ese valor es autoridad.
     clip_duration = max(0.0, (clip_end - clip_start) / fps)
-    if not speed_api and source_end is not None and clip_duration > 0:
+    if not speed_api and valida and source_end is not None and clip_duration > 0:
         span_speed = abs(source_end - source_start) / clip_duration
         if math.isfinite(span_speed) and span_speed > 0:
             speed = span_speed
 
-    if reverse:
+    if reverse and valida:
         source_seek = source_start - (timeline_delta + timeline_duration) * speed
     else:
         source_seek = source_start + timeline_delta * speed
@@ -721,7 +931,7 @@ def segmentos_audio(pistas, f_ini, f_fin, tmp, progreso=None):
                 continue
 
             source_seek, source_duration, timeline_duration, speed, reverse = (
-                _mapear_intervalo_audio(item, a, b, FPS)
+                _mapear_intervalo_audio(item, a, b, FPS, mpi)
             )
             wav = os.path.join(tmp, f"p{pista}_seg{i}.wav")
             cmd = [
@@ -842,9 +1052,10 @@ def quitar_palabras_sin_voz(palabras, env):
     out = []
     for p in palabras:
         i0, i1 = max(0, int(p[1] / 0.01)), min(len(arr), int(p[2] / 0.01) + 1)
-        if i1 - i0 >= 8 and not (arr[i0:i1] > umbral).any():
+        pico = float(arr[i0:i1].max())
+        if i1 - i0 >= 8 and pico <= umbral - 3.0:
             _log(
-                f"[sin voz] descartada '{p[0]}' {p[1]:.2f}-{p[2]:.2f}s (pico {float(arr[i0:i1].max()):.1f} dB <= umbral {umbral:.1f} dB)"
+                f"[sin voz] descartada '{p[0]}' {p[1]:.2f}-{p[2]:.2f}s (pico {pico:.1f} dB <= umbral {umbral:.1f} dB)"
             )
             continue
         out.append(p)
@@ -871,6 +1082,66 @@ def ajustar_a_voz(palabras, env, margen=0.03, cola=0.05):
         q[1], q[2] = s0, e0
         out.append(q)
     return out
+
+
+def ajustar_a_silencios(palabras, env, silencio_min=0.4, margen=0.03, snap_max=0.2):
+    """Los silencios largos son fronteras duras: ningún cue los atraviesa.
+
+    `env` es la tupla (db_por_10ms, umbral) de `construir_envolvente`. Solo
+    mueve un borde si estaba como máximo `snap_max` fuera del silencio; no
+    reescribe el resto de los tiempos ni el texto.
+    """
+    if not env or not palabras:
+        return palabras
+    arr, umbral = env
+    try:
+        db_silencio = float(umbral) - 6.0
+    except (TypeError, ValueError):
+        return palabras
+    huecos = []
+    inicio = None
+    paso = 0.01
+    for i, db in enumerate(arr):
+        if float(db) <= db_silencio:
+            if inicio is None:
+                inicio = i
+        elif inicio is not None:
+            if (i - inicio) * paso >= silencio_min:
+                huecos.append((inicio * paso, i * paso))
+            inicio = None
+    if inicio is not None and (len(arr) - inicio) * paso >= silencio_min:
+        huecos.append((inicio * paso, len(arr) * paso))
+    if not huecos:
+        return palabras
+    salida = []
+    descartadas = 0
+    for p in palabras:
+        actual = list(p)
+        try:
+            s0, e0 = float(actual[1]), float(actual[2])
+        except (TypeError, ValueError, IndexError):
+            salida.append(actual)
+            continue
+        dentro = False
+        for a, b in huecos:
+            if s0 >= a and e0 <= b:
+                dentro = True
+                break
+            if s0 < a < e0 and e0 - a <= snap_max:
+                nuevo = a - margen
+                if nuevo > s0 + 0.05:
+                    actual[2] = nuevo
+            if s0 < b < e0 and b - s0 <= snap_max:
+                nuevo = b + margen
+                if nuevo < e0 - 0.05:
+                    actual[1] = nuevo
+        if dentro:
+            descartadas += 1
+            continue
+        salida.append(actual)
+    if descartadas:
+        _log(f"[silencios] {descartadas} palabras dentro de silencio descartadas")
+    return salida
 
 
 def _intervalos_clips(segs, timeline=None):
@@ -910,7 +1181,41 @@ def _intervalos_clips(segs, timeline=None):
     return sorted(out)
 
 
-def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6):
+def _union_intervalos(intervalos):
+    """Une clip solapados o contiguos para no elegir el clip vecino equivocado."""
+    out = []
+    for a, b in sorted(intervalos or []):
+        try:
+            a, b = float(a), float(b)
+        except (TypeError, ValueError):
+            continue
+        if b <= a:
+            continue
+        if out and a <= out[-1][1] + 1e-6:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def _primer_frame_con_voz(env, a, b):
+    """Primer instante con voz dentro de [a, b], o None si no hay env."""
+    if not env:
+        return None
+    arr, umbral = env
+    i0, i1 = max(0, int(a / 0.01)), min(len(arr), int(b / 0.01) + 1)
+    if i1 - i0 < 2:
+        return None
+    try:
+        vivos = np.nonzero(arr[i0:i1] > float(umbral))[0]
+    except Exception:
+        return None
+    if not len(vivos):
+        return None
+    return (i0 + int(vivos[0])) * 0.01
+
+
+def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6, env=None):
     """Ancla la primera palabra de cada clip al inicio del clip.
 
     Sobre el audio concatenado Whisper desplaza la primera palabra de un clip
@@ -918,7 +1223,7 @@ def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6):
     aparece al final del clip anterior. Aca cada palabra se asigna a su clip,
     se recorta a sus bordes y la primera del clip se pega al inicio del clip.
     """
-    limites = _intervalos_clips(segs, timeline)
+    limites = _union_intervalos(_intervalos_clips(segs, timeline))
     if not limites or not palabras:
         return palabras
     out = []
@@ -945,8 +1250,9 @@ def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6):
         if e1 < s1:
             s1 = e1 = min(max(centro, a), b)
         if idx != clip_actual and s0 <= a + tolerancia:
-            s1 = a
-            _log(f"[clip] primera palabra del clip {idx + 1} anclada a {a:.3f}s")
+            voz = _primer_frame_con_voz(env, a, b)
+            s1 = voz if voz is not None else a
+            _log(f"[clip] primera palabra del clip {idx + 1} anclada a {s1:.3f}s")
         clip_actual = idx
         q = list(p)
         q[1], q[2] = s1, e1
@@ -991,9 +1297,12 @@ def _quitar_toma_repetida(palabras, ventana=15.0, minimo=5):
                     repetido = True
                     break
             if repetido:
-                descartar.update(range(i, i + L))
+                # Antes se borraban las L palabras de la segunda toma, lo que
+                # dejaba huecos grandes con audio presente. Se conservan ambas
+                # tomas y solo se avisa para revision manual en Resolve.
                 _log(
-                    f"[toma] descartada repeticion de {L} palabras en {tiempos[i]:.2f}s"
+                    f"[toma] posible repeticion de {L} palabras en {tiempos[i]:.2f}s "
+                    "(conservadas; revisar en Resolve)"
                 )
                 break
     return [p for k, p in enumerate(palabras) if k not in descartar]
@@ -1374,12 +1683,12 @@ _ENLACES = frozenset(
 def _texto_final(pieza, token):
     """Elige entre lo que se dijo y lo que dice el guion.
 
-    MANDA EL AUDIO. El guion solo corrige la FORMA de una palabra que ya se
-    oyó: ortografía, tildes, mayúsculas, nombres, siglas, números y errores del
-    ASR ("maunt" por "Milne", "form" por "Farm", "Let's Apple in four").
-    Incluso los enlaces ("muy", "fue", ...) se escriben como se oyeron: si por
-    una improvisación se dijo "bien" donde el guion ponía "muy", se escribe
-    "bien". El guion NO decide qué palabras se oyen, solo cómo se escriben.
+    MANDA EL AUDIO. El guion corrige la FORMA de una palabra ya oída
+    (ortografía, tildes, mayúsculas) y repara nombres/garables del ASR
+    ("maunt" por "Milne", "form" por "Farm"). No cambia el valor de un número
+    ni convierte una claqueta oída en otra palabra: si el audio dijo "33" o
+    "corte", se escribe "33" o "corte". Los enlaces improvisados también se
+    respetan: si se dijo "bien" donde el guion ponía "muy", se escribe "bien".
     """
     a_txt, b_txt = str(pieza[0]), str(token[0])
     a, b = norm(a_txt), norm(b_txt)
@@ -1387,12 +1696,19 @@ def _texto_final(pieza, token):
         return a_txt
     if not a or a == b:
         return b_txt
-    # Nombres, siglas y números: el guion es la referencia.
-    if b.isdigit() or a.isdigit():
+    # Números: si el audio dijo un número DISTINTO, manda el audio. El guion
+    # solo separa/afirma un número cuando el ASR lo pegó a otra palabra
+    # ("cumplió55" -> "55"), no cuando cambia el valor ("33" -> "55").
+    if a.isdigit() and b.isdigit():
+        return a_txt
+    if a.isdigit():
+        return a_txt
+    if b.isdigit() and not _palabra_es(a):
         return b_txt
-    # Claquetas de la grabación que se colaron en un tramo alineado.
+    # Claquetas: si se oyeron en un tramo con voz, son audio real. Si estaban
+    # en silencio, ya las descarta la envolvente; no las reescribe el guion.
     if a in _CLAQUETAS:
-        return b_txt
+        return a_txt
     # Si se oyó una palabra española real que NO se parece a la del guion, manda
     # el audio aunque el guion tenga un nombre en mayúscula en ese tramo. Así
     # "una parte de su vida" no se convierte en "James Darcy Every Road".
@@ -1787,11 +2103,11 @@ def transcribir(
                 f"PARAKEET falló ({type(exc).__name__}: {exc}); usando WHISPER (fallback)."
             )
             progreso(p_ini, "Motor: PARAKEET falló; usando WHISPER (fallback)…")
-    _motor_usado = None
+    # Aquí ya se usa Whisper, tanto por elección como por fallback de
+    # Parakeet. Marcarlo siempre evita aplicar la calibración de Parakeet
+    # a una transcripción hecha por Whisper.
+    _motor_usado = "Whisper (faster-whisper)"
     _motor_log("Motor en uso: WHISPER (faster-whisper).")
-    _motor_intencion_whisper = usar_parakeet  # None solo si hubo fallback
-    if not _motor_intencion_whisper:
-        _motor_usado = "Whisper (faster-whisper)"
     language = None if idioma in ("", "auto") else idioma
     _dlls_cuda()
     from faster_whisper import WhisperModel
@@ -1879,11 +2195,14 @@ def transcribir(
         _idioma_detectado = "" if idioma in ("", "auto") else idioma
         hecho = 0.0
         palabras = []
+        n_seg = 0
+        n_desc = 0
         for wav, t0 in segs:
             if _cancelar_procesos.is_set():
                 raise RuntimeError("Proceso cancelado.")
             kw = dict(
                 language=language,
+                task="transcribe",
                 word_timestamps=True,
                 initial_prompt=prompt or None,
                 vad_filter=False,
@@ -1896,8 +2215,15 @@ def transcribir(
             ):
                 kw["hotwords"] = hotwords
             it, info = modelo_actual.transcribe(cargar_wav(wav), **kw)
+            detectado = str(getattr(info, "language", "") or "")
             if not _idioma_detectado:
-                _idioma_detectado = str(getattr(info, "language", "") or "")
+                _idioma_detectado = detectado
+            if language and detectado and detectado != language:
+                _log(
+                    f"[ASR] AVISO: idioma forzado {language!r} pero el modelo detectó "
+                    f"{detectado!r}. Revisá el selector de idioma: forzar otro idioma "
+                    "puede perder palabras."
+                )
             for segmento in it:
                 if _cancelar_procesos.is_set():
                     raise RuntimeError("Proceso cancelado.")
@@ -1907,12 +2233,18 @@ def transcribir(
                     f"Transcribiendo en {dispositivo_actual}…",
                 )
                 if es_alucinacion(segmento, estricto=not con_guion):
+                    n_desc += 1
                     continue
                 for palabra in segmento.words or []:
                     inicio = t0 + palabra.start
                     fin = t0 + palabra.end
                     palabras.append([palabra.word.strip(), inicio, fin])
+            n_seg += 1
             hecho += info.duration
+        _log(
+            f"[ASR] idioma={language or 'auto'} detectado={_idioma_detectado or '-'} "
+            f"task=transcribe segmentos={n_seg} descartados={n_desc}"
+        )
         progreso(p_fin, "Buscando palabras que faltan…")
         try:
             palabras = recuperar_huecos(
@@ -1982,8 +2314,78 @@ def _factor_tempo_seguro(factor):
     return ",".join(partes)
 
 
-def armar_bloques(palabras):
-    """Agrupa palabras y sanea timestamps tras reescalar audio acelerado."""
+def _agrupar_por_n(palabras, n):
+    """Agrupa palabras consecutivas de n en n, sin huérfanos al final.
+
+    Se corta antes si hay una pausa larga o si el cue excede la duración
+    máxima. El último grupo incompleto se pega al anterior en vez de quedar
+    como un subtítulo de una sola palabra (el problema de lectura que se
+    produce con 'la', 'o', 'ser', 'en'...).
+    """
+    grupos = []
+    actual = []
+    for p in palabras:
+        if actual:
+            try:
+                gap = float(p[1]) - float(actual[-1][2])
+                dur = float(p[2]) - float(actual[0][1])
+            except (TypeError, ValueError, IndexError):
+                gap, dur = 0.0, 0.0
+            if len(actual) >= n or gap > MAX_PAUSA_GRUPO_S or dur > MAX_DUR_GRUPO_S:
+                grupos.append(actual)
+                actual = []
+        actual.append(p)
+    if actual:
+        if grupos and len(actual) < n:
+            try:
+                dur_total = float(actual[-1][2]) - float(grupos[-1][0][1])
+                gap = float(actual[0][1]) - float(grupos[-1][-1][2])
+            except (TypeError, ValueError, IndexError):
+                dur_total = MAX_DUR_GRUPO_S * 2
+                gap = MAX_PAUSA_GRUPO_S * 2
+            if gap <= MAX_PAUSA_GRUPO_S and dur_total <= MAX_DUR_GRUPO_S:
+                grupos[-1] = grupos[-1] + actual
+            else:
+                grupos.append(actual)
+        else:
+            grupos.append(actual)
+    return grupos
+
+
+def _estirar_cues_minimo(bloques, minima):
+    """Estira los cues cortos usando los huecos vecinos, sin solaparlos.
+
+    Toma primero tiempo del hueco posterior y, si no alcanza, del anterior.
+    Nunca cruza el inicio/fin de un cue vecino ni deja menos de 20 ms de
+    separación. Si no hay hueco (habla continua), deja el cue como está.
+    """
+    if not bloques or minima <= 0:
+        return bloques
+    sep = 0.02
+    out = [list(b) for b in bloques]
+    for k, b in enumerate(out):
+        falta = minima - (b[2] - b[1])
+        if falta <= 0:
+            continue
+        limite_fin = out[k + 1][1] - sep if k + 1 < len(out) else b[2] + falta
+        b[2] = min(b[2] + falta, max(b[2], limite_fin))
+        falta = minima - (b[2] - b[1])
+        if falta > 0 and k > 0:
+            inicio_legal = out[k - 1][2] + sep
+            b[1] = min(b[1], max(0.0, max(b[1] - falta, inicio_legal)))
+    return out
+
+
+def armar_bloques(
+    palabras, palabras_por_cue=1, duracion_min_cue_s=0.0, diccionario=None
+):
+    """Agrupa palabras y sanea timestamps tras reescalar audio acelerado.
+
+    ``palabras_por_cue`` controla la subtitulación original. Con 1 se respeta
+    el grupo del guion si existe (comportamiento clásico). Con 2 o 3 se agrupa
+    por número de palabras, sin comillas. Con 4 se unen conectores sueltos
+    siguiendo las reglas de ``conectores.py``.
+    """
     normalizadas = []
     ultimo_fin = 0.0
     for palabra in palabras:
@@ -2001,21 +2403,39 @@ def armar_bloques(palabras):
         ultimo_fin = fin
     palabras = normalizadas
     bl = []
-    i = 0
-    while i < len(palabras):
-        t, s, e, g = palabras[i]
-        if g is not None:
-            j = i
-            while j + 1 < len(palabras) and palabras[j + 1][3] == g:
-                j += 1
-            partes = [limpiar_puntuacion_final(x[0]) for x in palabras[i : j + 1]]
+    if palabras_por_cue == 4:
+        from conectores import construir_diccionario, unir_conectores
+
+        dic = diccionario if diccionario is not None else construir_diccionario()
+        grupos = unir_conectores(palabras, dic)
+        for grupo in grupos:
+            texto = " ".join(
+                limpiar_puntuacion_final(x[0]).strip() for x in grupo
+            ).strip()
+            bl.append([texto, grupo[0][1], grupo[-1][2]])
+    elif palabras_por_cue in (2, 3):
+        for grupo in _agrupar_por_n(palabras, palabras_por_cue):
+            partes = [limpiar_puntuacion_final(x[0]) for x in grupo]
+            # Sin comillas: el usuario las rechazó en los modos 2/3. Las
+            # comillas en el modo 1 se reservan para grupos del guion.
             texto = " ".join(partes).strip()
-            texto = _envolver_comillas(texto)
-            bl.append([texto, s, palabras[j][2]])
-            i = j + 1
-        else:
-            bl.append([limpiar_puntuacion_final(t), s, e])
-            i += 1
+            bl.append([texto, grupo[0][1], grupo[-1][2]])
+    else:
+        i = 0
+        while i < len(palabras):
+            t, s, e, g = palabras[i]
+            if g is not None:
+                j = i
+                while j + 1 < len(palabras) and palabras[j + 1][3] == g:
+                    j += 1
+                partes = [limpiar_puntuacion_final(x[0]) for x in palabras[i : j + 1]]
+                texto = " ".join(partes).strip()
+                texto = _envolver_comillas(texto)
+                bl.append([texto, s, palabras[j][2]])
+                i = j + 1
+            else:
+                bl.append([limpiar_puntuacion_final(t), s, e])
+                i += 1
 
     for b in bl:
         es_nombre = b[0].startswith("“")
@@ -2030,6 +2450,8 @@ def armar_bloques(palabras):
         if bl[k + 1][1] < bl[k][2]:
             bl[k + 1][1] = bl[k][2]
             bl[k + 1][2] = max(bl[k + 1][2], bl[k + 1][1] + 0.08)
+    if duracion_min_cue_s > 0:
+        return _estirar_cues_minimo(bl, duracion_min_cue_s)
     return bl
 
 
@@ -2173,10 +2595,12 @@ def _envolver_srt(texto, ancho=42):
     return "\n".join(lineas)
 
 
-def escribir_srt(bloques, path):
+def escribir_srt(bloques, path, delimitador="*"):
     partes = []
     for n, (t, s, e) in enumerate(bloques, 1):
-        partes.append(f"{n}\n{tc(s)} --> {tc(e)}\n<b>{_envolver_srt(t)}</b>\n\n")
+        # Las marcas de intercalado son instrucciones, no texto visible.
+        limpio = limpiar_marcas(t, delimitador)
+        partes.append(f"{n}\n{tc(s)} --> {tc(e)}\n<b>{_envolver_srt(limpio)}</b>\n\n")
     return _guardar_texto(path, "".join(partes))
 
 
@@ -2946,13 +3370,67 @@ def _limpiar_pista_insercion(pista):
         return False
 
 
-def aplicar_plantilla(tpl, bloques, f_ini, progreso, p_ini=92, p_fin=100):
+def _nombre_corto_plantilla(nombre):
+    """Nombre comparable de una plantilla: sin ruta, tildes ni mayúsculas."""
+    plano = unicodedata.normalize("NFKD", str(nombre or ""))
+    plano = "".join(c for c in plano if not unicodedata.combining(c))
+    return plano.strip().lower().split("/")[-1].strip()
+
+
+def _es_plantilla_maquina_escribir(nombre_tpl, nombre_maq):
+    a, b = _nombre_corto_plantilla(nombre_tpl), _nombre_corto_plantilla(nombre_maq)
+    return bool(a and b and a == b)
+
+
+def _num_palabras_cue(texto):
+    """Cuenta palabras ignorando marcas de estilo (<b>) y delimitadores '*'."""
+    limpio = re.sub(r"<[^>]+>", " ", str(texto or ""))
+    limpio = limpio.replace("*", " ")
+    return len(limpio.split())
+
+
+def sanear_bloques_frames(bloques, fps):
+    """Fuerza bloques frame-exactos y sin solapes antes de crear los Text+."""
+    try:
+        fps = float(fps or 0) or 24.0
+    except (TypeError, ValueError):
+        fps = 24.0
+    salida = []
+    ultimo_fin = -1
+    for bloque in bloques or []:
+        texto, s, e = bloque[:3]
+        try:
+            ini = int(round(float(s) * fps))
+            fin = max(ini + 1, int(round(float(e) * fps)))
+        except (TypeError, ValueError):
+            continue
+        if salida and ini <= ultimo_fin:
+            ini = ultimo_fin + 1
+        fin = max(fin, ini + 1)
+        salida.append([texto, ini / fps, fin / fps])
+        ultimo_fin = fin
+    return salida
+
+
+def aplicar_plantilla(
+    tpl, bloques, f_ini, progreso, p_ini=92, p_fin=100, opciones=None
+):
     """Inserta títulos en lotes, informa antes de cada llamada a Resolve y
     revierte la pista nueva si un lote falla o se cancela.
+
+    ``opciones`` activa los efectos opcionales de Text+ (write-on e
+    intercalado). Si es None, el comportamiento es el de siempre.
     """
     if not bloques:
         return True
+    opciones = opciones or {}
+    con_maquina = _es_plantilla_maquina_escribir(
+        opciones.get("plantilla_nombre"),
+        opciones.get("plantilla_maquina_escribir"),
+    )
     fps = FPS or 24.0
+    bloques = sanear_bloques_frames(bloques, fps)
+    esperados = [f_ini + round(s * fps) for _, s, _e in bloques]
     total = len(bloques)
     num_lotes = 1 + max(0, math.ceil((total - 1) / _LOTE_INSERCION))
     progreso(p_ini, "Creando la pista de subtítulos en Resolve…")
@@ -3032,7 +3510,7 @@ def aplicar_plantilla(tpl, bloques, f_ini, progreso, p_ini=92, p_fin=100):
             )
         insertados.extend(items)
 
-        for indice, (item, (texto, _, _)) in enumerate(zip(items, tramo), 1):
+        for indice, (item, (texto, s, e)) in enumerate(zip(items, tramo), 1):
             _log(
                 f"[plantilla] configurando Text+ del lote {lote}, clip {indice}/{len(tramo)}"
             )
@@ -3050,6 +3528,47 @@ def aplicar_plantilla(tpl, bloques, f_ini, progreso, p_ini=92, p_fin=100):
                 )
             tool.StyledText = texto
 
+            if opciones:
+                comp = None
+                try:
+                    comp = item.GetFusionCompByIndex(1)
+                except Exception:
+                    pass
+                try:
+                    pct_write = float(opciones.get("write_on_pct") or 0.0)
+                except (TypeError, ValueError):
+                    pct_write = 0.0
+                duracion_frames = max(1, round((e - s) * fps))
+                # La máquina de escribir es opt-in por plantilla y solo para
+                # subtítulos con varias palabras: una palabra suelta no se anima.
+                if con_maquina and _num_palabras_cue(texto) > 1 and pct_write > 0:
+                    aplicar_write_on(comp, tool, duracion_frames, pct_write)
+                creadas = aplicar_intercalado(
+                    comp,
+                    tool,
+                    texto,
+                    opciones,
+                )
+                if (
+                    creadas
+                    and con_maquina
+                    and _num_palabras_cue(texto) > 1
+                    and pct_write > 0
+                ):
+                    # Los Text+ nuevos nacen con End=1: les aplicamos la
+                    # misma animación para que todo el subtítulo escriba junto.
+                    for nueva in (comp.GetToolList(False, "TextPlus") or {}).values():
+                        try:
+                            if nueva.GetInput("StyledText"):
+                                aplicar_write_on(
+                                    comp,
+                                    nueva,
+                                    duracion_frames,
+                                    pct_write,
+                                )
+                        except Exception:
+                            pass
+
         hechos += tam
         primera = False
         pct = p_ini + (p_fin - p_ini) * hechos / total
@@ -3057,6 +3576,27 @@ def aplicar_plantilla(tpl, bloques, f_ini, progreso, p_ini=92, p_fin=100):
         # Deja que Resolve y Tkinter respiren entre tandas.
         time.sleep(0.005)
 
+    desviados = 0
+    for item, esperado in zip(insertados, esperados):
+        try:
+            real = int(round(float(item.GetStart())))
+        except Exception:
+            continue
+        if real == esperado:
+            continue
+        desviados += 1
+        try:
+            item.SetPosition(
+                {"trackType": "video", "trackIndex": pista, "startFrame": esperado}
+            )
+        except Exception as exc:
+            _log(f"[plantilla] no se pudo reposicionar un clip: {exc}")
+    if desviados:
+        _log(f"[plantilla] {desviados} clips reposicionados al verificar los frames")
+    try:
+        timeline.SetTrackLock("video", pista, True)
+    except Exception as exc:
+        _log(f"[plantilla] no se pudo bloquear la pista {pista}: {exc}")
     _log(
         f"[plantilla] insertados {len(insertados)}/{total} títulos en {time.monotonic() - inicio_track:.1f}s"
     )
@@ -3195,6 +3735,15 @@ def comparar_con_guion(pal, guion, segs, f_ini, cfg):
 
 
 def generar(cfg, progreso):
+    opciones_style = leer_opciones(cfg)
+    opciones_style["plantilla_nombre"] = cfg.get("plantilla", "")
+    opciones_style["plantilla_maquina_escribir"] = cfg.get(
+        "plantilla_maquina_escribir", ""
+    )
+    # La pista traducida nunca lleva máquina de escribir.
+    opciones_style_trad = dict(opciones_style)
+    opciones_style_trad["plantilla_maquina_escribir"] = ""
+    delim_style = opciones_style["intercalado"]["delimitador"]
     solo_srt = cfg.get("solo_srt", False)
     hacer_subs = cfg.get("subs", True) or solo_srt
     hacer_txt = cfg.get("txt", False)
@@ -3262,23 +3811,16 @@ def generar(cfg, progreso):
             usar_parakeet=bool(cfg.get("usar_parakeet", True)),
         )
 
-        # Calibración opcional por motor: corrige el desfase sistemático que
-        # se mide comparando un SRT generado contra el corregido a mano
+        # Calibración opcional por motor: offset constante + deriva lineal,
+        # medida comparando un SRT generado contra el corregido a mano
         # (comparar_srt.py --aplicar-offset --motor ...). Default 0.0.
-        ajuste, clave_ajuste = _offset_motor(cfg)
-        if ajuste and pal:
-            pal = [
-                [
-                    w[0],
-                    max(0.0, float(w[1]) + ajuste),
-                    max(0.0, float(w[2]) + ajuste),
-                    *w[3:],
-                ]
-                for w in pal
-            ]
+        ajuste, deriva, clave_ajuste, clave_deriva = _calibracion_motor(cfg)
+        if (ajuste or deriva) and pal:
+            pal = aplicar_calibracion(pal, ajuste, deriva)
             _log(
-                f"[calibracion] {clave_ajuste}={ajuste:+.3f}s aplicado "
-                f"a {len(pal)} palabras (motor: {_motor_usado or 'desconocido'})."
+                f"[calibracion] {clave_ajuste}={ajuste:+.3f}s + "
+                f"{clave_deriva}={deriva:+.3f}s aplicados a {len(pal)} palabras "
+                f"(motor: {_motor_usado or 'desconocido'})."
             )
 
         # Liberación de memoria para evitar el congelamiento post-transcripción
@@ -3292,13 +3834,100 @@ def generar(cfg, progreso):
                 env = None
             pal = quitar_palabras_sin_voz(pal, env)
             pal = ajustar_a_voz(pal, env)
-            pal = ajustar_a_clips(pal, segs, timeline)
-            pal_trad = pal
+            pal = ajustar_a_silencios(pal, env)
+            pal = ajustar_a_clips(pal, segs, timeline, env=env)
+            n_palabras = cfg.get("palabras_por_cue", 1)
+            dur_min = cfg.get("duracion_min_cue_s", 0.6)
             if guion:
                 pal_trad = corregir(pal, guion)
-                bloques = armar_bloques(pal_trad)
             else:
-                bloques = armar_bloques([[w[0], w[1], w[2], None] for w in pal])
+                pal_trad = [[w[0], w[1], w[2], None] for w in pal]
+
+            # Forced alignment opcional: el texto ya corregido se alinea
+            # contra el audio real con MMS. Si falla, se conservan los
+            # timestamps anteriores (incluida la calibración offset/deriva).
+            if cfg.get("usar_forced_alignment", False) and pal_trad:
+                try:
+                    from forzar_alineacion import (
+                        alinear_palabras,
+                        muestras_de_segs,
+                    )
+
+                    muestras = muestras_de_segs(segs, cargar_wav)
+                    alineadas, info = alinear_palabras(
+                        pal_trad,
+                        muestras,
+                        ruta_modelo=cfg.get("modelo_forced_alignment") or None,
+                        progreso=progreso,
+                    )
+                    if alineadas:
+                        pal_trad = alineadas
+                        _log(f"[forced-alignment] {info}.")
+                    else:
+                        _log(f"[forced-alignment] no aplicado: {info}.")
+                except Exception as exc:
+                    _log(
+                        f"[forced-alignment] no aplicado: {type(exc).__name__}: {exc}."
+                    )
+
+            # Reemplazos aprendidos: SOLO texto, después del ajuste con audio
+            # y del forced alignment, para no desalinear los tiempos.
+            reemplazos_aprender = cfg.get("reemplazos") or []
+            if reemplazos_aprender and pal_trad:
+                try:
+                    from aprendizaje import aplicar_reemplazos
+
+                    pal_trad = aplicar_reemplazos(pal_trad, reemplazos_aprender)
+                except Exception as exc:
+                    _log(f"[reemplazos] no aplicados: {exc}.")
+
+            # Muletillas: OPT-IN. El config viene vacío por defecto; nunca
+            # se borra una palabra sin que el usuario la haya puesto aquí.
+            muletillas_cfg = cfg.get("muletillas") or ""
+            if muletillas_cfg and pal_trad:
+                try:
+                    from aprendizaje import quitar_muletillas
+
+                    antes = len(pal_trad)
+                    pal_trad = quitar_muletillas(pal_trad, muletillas_cfg)
+                    if len(pal_trad) != antes:
+                        _log(
+                            f"[muletillas] {antes - len(pal_trad)} "
+                            "palabras descartadas."
+                        )
+                except Exception as exc:
+                    _log(f"[muletillas] filtro no aplicado: {exc}.")
+
+            # Correcciones mecánicas que el usuario hacía a mano en Resolve:
+            # gramática determinista y frame-quantización con la timeline real.
+            try:
+                from aprendizaje import (
+                    corregir_gramatica_basica,
+                    cuantizar_a_frames,
+                )
+
+                if cfg.get("corregir_gramatica", True):
+                    pal_trad = corregir_gramatica_basica(pal_trad)
+                if cfg.get("cuantizar_frames", True):
+                    pal_trad = cuantizar_a_frames(pal_trad, FPS, f_ini, f_fin)
+            except Exception as exc:
+                _log(f"[frame-quantización] no aplicada: {exc}.")
+
+            diccionario = None
+            if n_palabras == 4:
+                from conectores import construir_diccionario
+
+                try:
+                    diccionario = construir_diccionario(
+                        dirs=cfg.get("diccionario_srt_dirs"),
+                        dinamico=cfg.get("diccionario_dinamico", True),
+                    )
+                except Exception as exc:
+                    from conectores import CONECTORES_BASE
+
+                    _log(f"[diccionario] usando la lista fija: {exc}.")
+                    diccionario = set(CONECTORES_BASE)
+            bloques = armar_bloques(pal_trad, n_palabras, dur_min, diccionario)
         if traducir and pal_trad:
             progreso(83, "Preparando traducción...")
             unidades = agrupar_frases(pal_trad)
@@ -3414,7 +4043,12 @@ def generar(cfg, progreso):
 
         progreso(91, "Guardando SRT...")
         srt_pedido = srt
-        srt = escribir_srt([[t, s + off, e + off] for t, s, e in bloques], srt) or srt
+        srt = (
+            escribir_srt(
+                [[t, s + off, e + off] for t, s, e in bloques], srt, delim_style
+            )
+            or srt
+        )
         if os.path.normcase(os.path.abspath(srt)) != os.path.normcase(
             os.path.abspath(srt_pedido)
         ):
@@ -3427,7 +4061,9 @@ def generar(cfg, progreso):
             ruta_trad_pedida = ruta_trad
             ruta_trad = (
                 escribir_srt(
-                    [[t, s + off, e + off] for t, s, e in bloques_trad], ruta_trad
+                    [[t, s + off, e + off] for t, s, e in bloques_trad],
+                    ruta_trad,
+                    delim_style,
                 )
                 or ruta_trad
             )
@@ -3458,6 +4094,7 @@ def generar(cfg, progreso):
                     progreso,
                     92,
                     96,
+                    opciones=opciones_style,
                 )
                 pista_original = timeline.GetTrackCount("video")
                 ok2 = aplicar_plantilla(
@@ -3467,6 +4104,7 @@ def generar(cfg, progreso):
                     progreso,
                     96,
                     100,
+                    opciones=opciones_style_trad,
                 )
                 oculta = False
                 if ok and ok2:
@@ -3492,6 +4130,7 @@ def generar(cfg, progreso):
                     progreso,
                     92,
                     100,
+                    opciones=opciones_style,
                 )
                 if ok:
                     msg = f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} subtítulos con plantilla"
@@ -3592,10 +4231,17 @@ def exportar_textplus_a_srt(ruta="", incluir_subtitulos=True, solo_pistas=None):
     if not info:
         raise RuntimeError("No hay una timeline activa en DaVinci Resolve.")
     proyecto, nombre = info
+    cfg = cargar_config()
     if not ruta:
         ruta = os.path.join(
-            carpeta_salida(cargar_config()), _nombre_seguro(nombre) + "_textplus.srt"
+            carpeta_salida(cfg), _nombre_seguro(nombre) + "_textplus.srt"
         )
+    negrita = cfg.get("srt_negrita", True)
+    if not isinstance(negrita, bool):
+        negrita = str(negrita).strip().lower() in ("1", "true", "sí", "si", "yes")
+    separar = cfg.get("srt_separar_palabras", True)
+    if not isinstance(separar, bool):
+        separar = str(separar).strip().lower() in ("1", "true", "sí", "si", "yes")
     res = modulo.exportar(
         timeline,
         FPS,
@@ -3605,9 +4251,12 @@ def exportar_textplus_a_srt(ruta="", incluir_subtitulos=True, solo_pistas=None):
         ruta,
         incluir_subtitulos=incluir_subtitulos,
         solo_pistas=solo_pistas,
+        negrita=negrita,
+        separar_palabras=separar,
+        muletillas=cfg.get("muletillas", ""),
     )
     _log(
-        f"[Text+] {res['meta']['cues']} cues exportadas → {res['srt']} "
+        f"[Text+] {res['meta']['cues_exportadas']} cues exportados → {res['srt']} "
         f"(mapa: {res['txt']})"
     )
     if not res["cues"]:
@@ -3616,13 +4265,15 @@ def exportar_textplus_a_srt(ruta="", incluir_subtitulos=True, solo_pistas=None):
             f"De todos modos guardé el mapa en:\n{res['txt']}"
         )
     return (
-        f"TEXT+ EXPORTADOS: {res['meta']['cues']} subtítulos · "
+        f"TEXT+ EXPORTADOS: {res['meta']['cues_exportadas']} subtítulos · "
         f"{res['meta']['duracion_s']:.1f} s de timeline\n"
         f"SRT    : {res['srt']}\n"
         f"MAPA   : {res['txt']}\n"
         f"DATOS  : {res['json']}\n\n"
-        "El SRT se escribió sin etiquetas <b> para compararlo directo "
-        "con tu SRT corregido."
+        f"SRT con <b>: {'sí' if negrita else 'no'} · "
+        f"una palabra por cue: {'sí' if separar else 'no'} · "
+        f"muletillas descartadas: {res['meta'].get('palabras_filtradas', 0)}.\n"
+        "comparar_srt.py ignora el markup, así que no ensucia el informe."
     )
 
 
@@ -3790,9 +4441,7 @@ def _adquirir_instancia_unica():
         import fcntl  # solo en Unix; en Windows no aplica el guardia
     except ImportError:
         return True
-    ruta_lock = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), ".subtitulos.lock"
-    )
+    ruta_lock = LOCK_FILE
     try:
         fh = open(ruta_lock, "a+")
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)

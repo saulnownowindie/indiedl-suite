@@ -1636,23 +1636,40 @@ def elegir_carpeta(titulo="Seleccionar carpeta", inicial="", parent=None):
             os.path.dirname(os.path.abspath(__file__)), "native_filechooser.py"
         )
         if py and os.path.exists(helper):
+            proc = None
             try:
-                r = subprocess.run(
+                proc = subprocess.Popen(
                     [py, helper, titulo, inicial],
-                    capture_output=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
                     text=True,
-                    timeout=600,
                 )
-                if r.returncode == 1:
+                # El helper tiene su propio timeout de 90s. Acá ponemos un
+                # tope un poco mayor para que nunca se quede colgado con la
+                # ventana escondida si el portal no responde.
+                out, _err = proc.communicate(timeout=100)
+                if proc.returncode == 1:
                     return ""  # el usuario canceló: no abrir otro diálogo
-                lineas = [
-                    ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()
-                ]
+                lineas = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
                 ruta = lineas[-1] if lineas else ""
-                if r.returncode == 0 and ruta and os.path.isdir(ruta):
+                if proc.returncode == 0 and ruta and os.path.isdir(ruta):
                     return os.path.normpath(ruta)
+                # returncode 3/4 u otra salida rara: seguimos con kdialog/zenity.
+            except subprocess.TimeoutExpired:
+                # El portal se trabó: matamos solo ESTE helper y probamos el
+                # siguiente selector en vez de dejar la app colgada.
+                if proc is not None:
+                    try:
+                        proc.kill()
+                        proc.communicate(timeout=5)
+                    except Exception:
+                        pass
             except Exception:
-                pass
+                if proc is not None:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
 
         # 2) kdialog: diálogo Qt nativo de KDE.
         try:
@@ -1697,10 +1714,20 @@ def elegir_carpeta(titulo="Seleccionar carpeta", inicial="", parent=None):
             pass
     finally:
         if oculta and parent is not None:
+
+            def _restaurar():
+                try:
+                    parent.deiconify()
+                    parent.lift()
+                    parent.focus_force()
+                except tk.TclError:
+                    pass
+
+            _restaurar()
+            # Red de seguridad: si el gestor de ventanas no terminó de
+            # mapear la ventana, volvemos a intentarlo en el próximo tick.
             try:
-                parent.deiconify()
-                parent.lift()
-                parent.focus_force()
+                parent.after(120, _restaurar)
             except tk.TclError:
                 pass
 

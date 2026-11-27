@@ -30,6 +30,7 @@ const CLAVES_INFORME = [
   "intercalado_delim", "intercalado_font_a", "intercalado_style_a", "intercalado_size_a",
   "intercalado_font_b", "intercalado_style_b", "intercalado_size_b",
   "rango", "plantilla", "plantilla_maquina_escribir", "pistas", "txt", "guion_cargado",
+  "destino_cargado",
 ];
 const cfgPublico = (cfg) => Object.fromEntries(
   CLAVES_INFORME.filter((clave) => cfg && Object.hasOwn(cfg, clave)).map((clave) => [clave, cfg[clave]])
@@ -106,6 +107,11 @@ function pintarConfig(cfg) {
     $("guion-nombre").textContent = valorLogico(cfg.guion_cargado)
       ? "Guion cargado en la sesión"
       : "Sin guion";
+  }
+  if ($("destino-nombre") && $("destino-nombre").dataset.destino !== "1") {
+    $("destino-nombre").textContent = valorLogico(cfg.destino_cargado)
+      ? "Destino elegido en la sesión"
+      : "Carpeta aislada de la app";
   }
   $("cfg-intercalado_delim").value = texto(cfg.intercalado_delim, "*");
   for (const clave of [
@@ -291,6 +297,62 @@ $("btn-guion").addEventListener("click", async () => {
   }
 });
 
+let destinoPendiente = null;
+
+$("btn-destino").addEventListener("click", async () => {
+  const boton = $("btn-destino");
+  boton.disabled = true;
+  try {
+    const elegido = await invocar("seleccionar_destino");
+    if (elegido?.cancelado || !elegido?.seleccionado?.handle) {
+      $("destino-nombre").textContent = "Carpeta aislada de la app";
+      delete $("destino-nombre").dataset.destino;
+      $("destino-confirmacion").hidden = true;
+      destinoPendiente = null;
+      return;
+    }
+    const posible = elegido.seleccionado;
+    const cfg = await guardarOpciones({ destino: posible.handle });
+    if (cfg && valorLogico(cfg.destino_cargado)) {
+      // Sólo el nombre de la carpeta: la ruta nunca llega a esta UI.
+      $("destino-nombre").textContent = `Destino: ${posible.nombre || "elegida"}`;
+      $("destino-nombre").dataset.destino = "1";
+      destinoPendiente = posible;
+      const archivos = [];
+      if (posible.srt_existe) archivos.push(`SRT (${posible.srt_bytes} B)`);
+      if (posible.txt_existe) archivos.push(`TXT (${posible.txt_bytes} B)`);
+      $("destino-confirmacion-texto").textContent = archivos.length
+        ? `Ya hay ${archivos.join(" y ")} en esa carpeta. Confirmá antes de sobrescribir.`
+        : "";
+      $("destino-confirmacion").hidden = archivos.length === 0;
+    }
+  } catch (error) {
+    notificarCambio(`No se pudo elegir el destino: ${mensajeError(error)}`);
+  } finally {
+    boton.disabled = false;
+  }
+});
+
+$("btn-destino-confirmar").addEventListener("click", async () => {
+  if (!destinoPendiente?.handle) return;
+  const boton = $("btn-destino-confirmar");
+  boton.disabled = true;
+  try {
+    const cfg = await guardarOpciones({
+      destino: destinoPendiente.handle,
+      destino_confirmar: true,
+    });
+    if (cfg) {
+      $("destino-confirmacion").hidden = true;
+      notificarCambio("Sobrescritura confirmada para este destino.");
+    }
+  } catch (error) {
+    notificarCambio(`No se pudo confirmar: ${mensajeError(error)}`);
+  } finally {
+    boton.disabled = false;
+  }
+});
+
 $("btn-revision").addEventListener("click", async () => {
   const cambios = {};
   document.querySelectorAll("[data-clave]").forEach((entrada) => {
@@ -339,6 +401,7 @@ const INTERVALO_POLL = 600;
 const LIMITE_POLL = 180000;
 let temporizadorGenerar = null;
 let jobConTxt = false;
+let jobConDestino = false;
 
 function pintarBotones(estadoJob) {
   const ocupado = estadoJob === "corriendo" || estadoJob === "cancelando";
@@ -377,9 +440,19 @@ function liberarGuion() {
   delete etiqueta.dataset.guion;
 }
 
+function liberarDestino() {
+  const etiqueta = $("destino-nombre");
+  if (!etiqueta) return;
+  etiqueta.textContent = "Carpeta aislada de la app";
+  delete etiqueta.dataset.destino;
+  destinoPendiente = null;
+  $("destino-confirmacion").hidden = true;
+}
+
 function fallarGenerar(mensaje) {
   limpiarPoll();
   liberarGuion();
+  liberarDestino();
   $("medidor").hidden = true;
   $("barra").style.width = "0%";
   $("error-generar").textContent = mensaje;
@@ -398,15 +471,18 @@ async function sondearGenerar(inicioMs) {
     if (estadoJob === "listo") {
       limpiarPoll();
       liberarGuion();
+  liberarDestino();
+      const donde = jobConDestino ? "en la carpeta elegida" : "en la sesión aislada";
       $("resultado-generar").textContent = jobConTxt
-        ? "SRT y transcripción TXT generados en la sesión aislada."
-        : "SRT generado en la sesión aislada.";
+        ? `SRT y transcripción TXT generados ${donde}.`
+        : `SRT generado ${donde}.`;
       $("resultado-generar").hidden = false;
       return;
     }
     if (estadoJob === "cancelado") {
       limpiarPoll();
       liberarGuion();
+  liberarDestino();
       $("progreso-texto").textContent = "Generación cancelada.";
       $("medidor").hidden = true;
       $("barra").style.width = "0%";
@@ -433,6 +509,7 @@ $("btn-generar").addEventListener("click", async () => {
   try {
     const inicio = await invocar("generar");
     jobConTxt = Boolean(inicio?.txt);
+    jobConDestino = Boolean(inicio?.destino);
     if (inicio?.ya_corriendo) {
       $("progreso-texto").textContent = `Ya hay un job en curso (${inicio.job}).`;
     } else {

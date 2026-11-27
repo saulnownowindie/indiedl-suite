@@ -120,6 +120,70 @@ def _leer_json(ruta, defecto=None):
         return defecto
 
 
+def _cargar_mapa(ruta):
+    """Convierte un JSON de cortes manuales en segmentos [crudo_ini, crudo_fin, ed_ini].
+
+    Acepta tres formatos: una lista directa, ``{"segmentos": [...]}`` o el
+    volcado completo de la timeline de Resolve (``{"items": [...], "fps": ...}``).
+    """
+    if not ruta:
+        return []
+    datos = _leer_json(ruta)
+    if datos is None:
+        raise ValueError(f"No pude leer el mapa de tiempos: {ruta}")
+    if isinstance(datos, dict) and "items" in datos:
+        fps = float(datos.get("fps") or 30.0)
+        audios = [
+            i
+            for i in datos["items"]
+            if i.get("pista") == "audio" and i.get("fuente_inicio_s") is not None
+        ]
+        datos = [
+            [
+                float(i["fuente_inicio_s"]),
+                float(i["fuente_fin_s"]),
+                float(i["inicio_s"]),
+            ]
+            for i in audios
+        ]
+    elif isinstance(datos, dict):
+        datos = datos.get("segmentos", [])
+    segmentos = [(float(s[0]), float(s[1]), float(s[2])) for s in datos if len(s) >= 3]
+    return sorted(segmentos)
+
+
+def a_tiempo_editado(segundos, segmentos, escala=1.0):
+    """Pasa un tiempo del crudo al tiempo de la timeline editada.
+
+    La edición manual no es una simple compresión: es una concatenación de
+    trozos con silencios eliminados. Por eso se usa un mapa por tramos; si no
+    hay mapa, se cae al factor ``escala_tiempo`` histórico.
+    """
+    t = float(segundos)
+    if not segmentos:
+        return t * float(escala)
+    for k, (ini, fin, ed_ini) in enumerate(segmentos):
+        if ini - 0.001 <= t <= fin + 0.001:
+            return ed_ini + (t - ini)
+    # En un hueco descartado: clavarlo al borde MÁS CERCANO del tramo
+    # conservado. Así un corte que cruza un silencio no se invierte.
+    if t < segmentos[0][0]:
+        return segmentos[0][2]
+    if t > segmentos[-1][1]:
+        ini, fin, ed_ini = segmentos[-1]
+        return ed_ini + (fin - ini)
+    for k in range(len(segmentos) - 1):
+        fin_actual = segmentos[k][1]
+        ini_siguiente = segmentos[k + 1][0]
+        if fin_actual <= t <= ini_siguiente:
+            ini, fin, ed_ini = segmentos[k]
+            fin_editado = ed_ini + (fin - ini)
+            if t - fin_actual <= ini_siguiente - t:
+                return fin_editado
+            return segmentos[k + 1][2]
+    return segmentos[-1][2]
+
+
 def _escribir_json(ruta, datos):
     Path(ruta).write_text(
         json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -152,6 +216,7 @@ class PracticeSession:
         proyecto_path=None,
         ref=None,
         registrar=None,
+        mapa=None,
     ):
         self.dry_run = bool(dry_run)
         self.raiz = (
@@ -167,6 +232,7 @@ class PracticeSession:
         self.cortes_json = Path(cortes_json).expanduser() if cortes_json else None
         self.proyecto_path = str(proyecto_path) if proyecto_path else None
         self.ref = Path(ref).expanduser() if ref else None
+        self.mapa = _cargar_mapa(mapa)
         self.registrar = registrar or _log
 
         self.parametros = dict(PARAMETROS_BASE)
@@ -350,6 +416,8 @@ class PracticeSession:
             gap=parametros["gap"],
             fin_gap=parametros["fin_gap"],
             usar_calidad=bool(parametros["usar_calidad"]),
+            mapa=self.mapa,
+            max_gap=parametros["max_gap"],
         )
         cortes = _leer_json(destino / "cortes.json", [])
         # pipeline.run ya fusiona con 0.35; acá se aplica el valor aprendido.
@@ -380,7 +448,8 @@ class PracticeSession:
                 ("ENTRADA", corte["ini"], "Green"),
                 ("SALIDA", corte["fin"], "Red"),
             ):
-                frame = int(round(float(segundos) * escala * fps)) + inicio
+                segundos_edit = a_tiempo_editado(segundos, self.mapa, escala)
+                frame = int(round(segundos_edit * fps)) + inicio
                 marcas.append(
                     {
                         "frame": frame,
@@ -394,7 +463,8 @@ class PracticeSession:
             self._marcadores.extend(marcas)
             self._log(
                 f"[dry-run] {len(marcas)} markers simulados "
-                f"(escala_tiempo={escala}). Ejemplo: {marcas[0] if marcas else '-'}"
+                f"(escala_tiempo={escala}, mapa={bool(self.mapa)}). "
+                f"Ejemplo: {marcas[0] if marcas else '-'}"
             )
             return marcas
 
@@ -422,13 +492,15 @@ class PracticeSession:
             f"Cues manuales: {len(manuales)} | cortes del algoritmo: {len(cortes)}",
             "",
         ]
+        escala = float(self.parametros.get("escala_tiempo", 1.0))
         for n, corte in enumerate(cortes, 1):
+            ini = a_tiempo_editado(corte["ini"], self.mapa, escala)
+            fin = a_tiempo_editado(corte["fin"], self.mapa, escala)
             mejor, puntaje = None, -1.0
             for cue in manuales:
                 solape = max(
                     0.0,
-                    min(float(corte["fin"]), cue["fin"])
-                    - max(float(corte["ini"]), cue["ini"]),
+                    min(fin, cue["fin"]) - max(ini, cue["ini"]),
                 )
                 sim = difflib.SequenceMatcher(
                     None,
@@ -441,7 +513,8 @@ class PracticeSession:
                     mejor, puntaje = cue, score
             if mejor:
                 lineas.append(
-                    f"Corte {n}: {corte['ini']:.2f}-{corte['fin']:.2f}s  "
+                    f"Corte {n}: crudo {corte['ini']:.2f}-{corte['fin']:.2f}s → "
+                    f"editado {ini:.2f}-{fin:.2f}s  "
                     f"{corte.get('texto', '')[:90]}"
                 )
                 lineas.append(
@@ -673,6 +746,10 @@ def main(argv=None):
     p.add_argument("--crudo", help="grabación cruda (wav/vídeo)")
     p.add_argument("--guion", help="SRT del guion con el texto final")
     p.add_argument("--ref", help="SRT del corte manual, para comparar")
+    p.add_argument(
+        "--mapa",
+        help="JSON con los tramos crudo→editado (o el volcado de la timeline)",
+    )
     p.add_argument("--cortes-json", help="JSON de cortes para el dry-run")
     args = p.parse_args(argv)
 
@@ -682,6 +759,7 @@ def main(argv=None):
         cortes_json=args.cortes_json,
         proyecto_path=args.proyecto,
         ref=args.ref,
+        mapa=args.mapa,
     )
     if args.dry_run:
         print(_demo(sesion))

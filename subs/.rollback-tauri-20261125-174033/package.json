@@ -1,0 +1,14 @@
+{
+  "name": "subs-now-spike-tauri",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Spike Tauri de Subs-Now: UI nueva sobre el motor Python como sidecar local de solo lectura",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.0"
+  }
+}

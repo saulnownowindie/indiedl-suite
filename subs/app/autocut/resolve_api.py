@@ -359,3 +359,221 @@ def agregar_marcadores(timeline, marcas, resolve=None, registrar=None):
                 f"Aviso: no pude agregar marker '{nombre}' en frame {frame}: {ultimo!r}"
             )
     return creados
+
+
+def _a_segundos(valor):
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _desfase_video_audio(original, registrar=None):
+    """Saca el offset crudo VIDEO↔AUDIO de los clips vinculados del usuario.
+
+    El MOV de cámara y el WAV del micrófono NO arrancan juntos: en la edición
+    manual del usuario el video entra ~35,53 s ANTES que el audio. Usar los
+    tiempos del WAV directamente en el video mostraba otra toma (leyendo en
+    vez de hablando). Acá se mide el desfase de la timeline original, no se
+    hardcodea.
+    """
+    log = registrar or (lambda _msg: None)
+    deltas = []
+    for item in original.GetItemListInTrack("video", 1) or []:
+        vinculados = item.GetLinkedItems() or []
+        if not vinculados:
+            continue
+        v = _a_segundos(item.GetSourceStartTime())
+        a = _a_segundos(vinculados[0].GetSourceStartTime())
+        if v is not None and a is not None:
+            deltas.append(v - a)
+    if not deltas:
+        log("No encontré pares vinculados: aplico desfase 0 (video=audio).")
+        return 0.0
+    deltas.sort()
+    n = len(deltas)
+    mediana = deltas[n // 2] if n % 2 else (deltas[n // 2 - 1] + deltas[n // 2]) / 2
+    log(f"Desfase video↔audio medido en tu corte: {mediana:.3f} s ({n} pares).")
+    return mediana
+
+
+def _ruta_media(mp_item):
+    prop = mp_item.GetClipProperty("File Path")
+    if isinstance(prop, dict):
+        return prop.get("File Path") or prop.get("Path")
+    return prop
+
+
+def _trozos_sin_silencio(corte, env, umbral, paso, min_sil, cola):
+    """Divide un corte quitando silencios largos (like 'ripple delete silence').
+
+    Nunca toca la primera/última palabra del corte (``w_ini``/``w_fin``), para
+    no comerse fonemas débiles. Lo que sí saca son las pausas muertas delante
+    de la toma, que eran el "gran espacio de silencio" del primer corte.
+    """
+    ini, fin = float(corte["ini"]), float(corte["fin"])
+    rango = range(int(ini / paso), min(int(fin / paso), len(env)))
+    silencios, inicio = [], None
+    for i in rango:
+        if env[i] < umbral and inicio is None:
+            inicio = i
+        elif env[i] >= umbral and inicio is not None:
+            if (i - inicio) * paso >= min_sil:
+                silencios.append((inicio * paso, i * paso))
+            inicio = None
+    if inicio is not None and (rango.stop - inicio) * paso >= min_sil:
+        silencios.append((inicio * paso, fin))
+
+    if not silencios:
+        return [corte]
+    partes, cursor = [], ini
+    for a, b in silencios:
+        a, b = max(a, cursor), min(b, fin)
+        if b <= a:
+            continue
+        if a - cursor >= 0.05:
+            partes.append((cursor, a))
+        cursor = b
+    if fin - cursor >= 0.05:
+        partes.append((cursor, fin))
+    salida = []
+    for a, b in partes:
+        c = dict(corte)
+        c["ini"], c["fin"] = round(a, 3), round(b, 3)
+        salida.append(c)
+    return salida
+
+
+def aplicar_cortes(
+    proyecto,
+    cortes,
+    nombre=None,
+    registrar=None,
+    *,
+    video_offset=None,
+    quitar_silencios=True,
+    silencio_min=0.30,
+    umbral_db=None,
+):
+    """Crea una timeline NUEVA con los cortes, sin tocar la original.
+
+    ``cortes`` viene de ``cortes.json`` (tiempos en segundos del CRUDO del
+    WAV). Se toman los MediaPoolItem de V1/A1 de la timeline activa (la
+    editada por el usuario) y se arman clips contiguos.
+
+    Dos correcciones clave sobre la primera versión:
+      * el video se desplaza con el desfase medido en la edición manual, así
+        A/V quedan realmente sincronizados;
+      * se recortan los silencios largos y cada par A/V queda VINCULADO.
+
+    Si falla algo, la timeline original sigue intacta.
+    """
+    log = registrar or (lambda _msg: None)
+    original = proyecto.GetCurrentTimeline()
+    if not original:
+        raise RuntimeError("No hay timeline activa de donde tomar los medios.")
+
+    media_pool = proyecto.GetMediaPool()
+    video = original.GetItemListInTrack("video", 1) or []
+    audio = original.GetItemListInTrack("audio", 1) or []
+    mpi_video = video[0].GetMediaPoolItem() if video else None
+    mpi_audio = audio[0].GetMediaPoolItem() if audio else None
+    if not mpi_video and not mpi_audio:
+        raise RuntimeError("No encontré clips de video/audio para armar la copia.")
+
+    if video_offset is None:
+        video_offset = _desfase_video_audio(original, log)
+
+    env = umbral = None
+    if quitar_silencios and mpi_audio:
+        ruta = _ruta_media(mpi_audio)
+        if ruta:
+            try:
+                from .pipeline import cargar_mono, envolvente_db, umbral_silencio
+
+                audio_mono = cargar_mono(ruta)
+                if audio_mono is not None:
+                    env = envolvente_db(audio_mono)
+                    umbral = (
+                        umbral_db
+                        if umbral_db is not None
+                        else max(umbral_silencio(audio_mono), -45.0)
+                    )
+                    log(
+                        f"Silencio: umbral {umbral:.1f} dB, {len(env)} ventanas de 10 ms."
+                    )
+            except Exception as exc:
+                log(
+                    f"Aviso: no pude analizar silencios ({exc!r}); aplico cortes tal cual."
+                )
+
+    finales = []
+    recortados = 0
+    for c in cortes:
+        if env is not None:
+            partes = _trozos_sin_silencio(c, env, umbral, 0.01, silencio_min, 0.04)
+            recortados += len(partes) - 1
+        else:
+            partes = [c]
+        finales.extend(partes)
+
+    base = nombre or f"{original.GetName()}_AUTOCUT_{time.strftime('%Y%m%d_%H%M%S')}"
+    nombre = base
+    if _existe_timeline(proyecto, nombre):
+        nombre = f"{base}_{time.strftime('%H%M%S')}"
+        log(f"Ya existía '{base}'; uso '{nombre}'.")
+
+    nueva = media_pool.CreateEmptyTimeline(nombre)
+    if not nueva:
+        raise RuntimeError(f"No se pudo crear la timeline '{nombre}'.")
+    proyecto.SetCurrentTimeline(nueva)
+    fps = float(proyecto.GetSetting("timelineFrameRate") or 30.0)
+    record = 0
+    agregados = vinculados = 0
+    for c in finales:
+        ini_a = int(round(float(c["ini"]) * fps))
+        fin_a = int(round(float(c["fin"]) * fps))
+        ini_v = int(round((float(c["ini"]) + video_offset) * fps))
+        fin_v = int(round((float(c["fin"]) + video_offset) * fps))
+        if fin_a <= ini_a or fin_v <= ini_v:
+            continue
+        infos = []
+        if mpi_audio:
+            infos.append(
+                {
+                    "mediaPoolItem": mpi_audio,
+                    "startFrame": ini_a,
+                    "endFrame": fin_a,
+                    "mediaType": 2,
+                    "trackIndex": 1,
+                    "recordFrame": record,
+                }
+            )
+        if mpi_video:
+            infos.append(
+                {
+                    "mediaPoolItem": mpi_video,
+                    "startFrame": ini_v,
+                    "endFrame": fin_v,
+                    "mediaType": 1,
+                    "trackIndex": 1,
+                    "recordFrame": record,
+                }
+            )
+        try:
+            creados = media_pool.AppendToTimeline(infos) or []
+            agregados += len(creados)
+            if len(creados) == len(infos) and len(infos) == 2:
+                if nueva.SetClipsLinked(list(creados), True):
+                    vinculados += 1
+        except Exception as exc:
+            log(f"Error al agregar el corte en {c['ini']:.2f}s: {exc!r}")
+        record += fin_a - ini_a
+
+    log(
+        f"Timeline nueva '{nombre}' con {agregados} ítem(s) "
+        f"({len(finales)} clips, {record / fps:.2f} s, "
+        f"{vinculados} pares vinculados, {recortados} silencios quitados). "
+        f"Original intacta."
+    )
+    return nueva

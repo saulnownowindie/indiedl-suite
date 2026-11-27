@@ -27,7 +27,7 @@ python -m autocut \
 
 | Archivo | Contenido |
 | --- | --- |
-| `cortes.srt` | Texto del **guion** con tiempos del **ASR** |
+| `cortes.srt` | Texto **oído** en la toma elegida, con tiempos del ASR (el guion solo corrige forma) |
 | `cortes.csv` | Entrada/salida/duración/texto por corte (para importar en Resolve) |
 | `cortes.json` | Igual que el CSV, en JSON |
 | `seleccion.json` | Índices de palabras del ASR elegidas |
@@ -61,9 +61,11 @@ Comparando la secuencia seleccionada contra los SRT de los cortes manuales:
 | Cuarteto | 96,9 % | 3,1 % |
 | URSS | 98,8 % | 1,2 % |
 
-El 100 % del texto final se consigue porque la salida usa las palabras del
-guion: las diferencias residuales del ASR (`noz`, `40`, `90`, `7`, `8`,
-`sovietica`) desaparecen sin alterar ningún punto de corte.
+El texto final sale de **lo que se oyó en la toma elegida**: el guion solo
+corrige la forma (ortografía, nombres, números y errores del ASR como `noz` o
+`sovietica`), pero nunca aporta palabras que no se dijeron ni borra
+improvisaciones. Por eso la coincidencia ya no se mide solo por WER: un guion
+dicho distinto debe reflejarse en el SRT.
 
 Nota: el flujo manual del usuario aplica después una compresión de tiempo de
 ~1,33x en Resolve. Eso no es parte del auto-corte: los puntos de corte están

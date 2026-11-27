@@ -2,10 +2,11 @@
   "guion": "",
   "srt": "",
   "plantilla": "(SRT como pista de subtítulos)",
+  "plantilla_maquina_escribir": "",
   "pistas": [
     1
   ],
-  "rango": "full",
+  "rango": "todo",
   "subs": true,
   "txt": false,
   "comparar": false,
@@ -14,8 +15,25 @@
   "traducir": false,
   "idioma_destino": "es",
   "estilo_trad": "palabras",
+  "palabras_por_cue": 1,
+  "reemplazos": [],
+  "muletillas": "",
+  "srt_negrita": true,
+  "srt_separar_palabras": true,
+  "cuantizar_frames": true,
+  "corregir_gramatica": true,
+  "diccionario_dinamico": true,
+  "diccionario_srt_dirs": [
+    "/mnt/SSD500/2026",
+    "/home/saulgoodman/Documentos"
+  ],
+  "duracion_min_cue_s": 0.6,
+  "usar_forced_alignment": false,
+  "modelo_forced_alignment": "",
   "terminos": "",
   "usar_parakeet": false,
   "offset_parakeet_s": 0.0,
-  "offset_whisper_s": 0.0
+  "offset_whisper_s": 0.0,
+  "deriva_parakeet_s": 0.0,
+  "deriva_whisper_s": 0.0
 }

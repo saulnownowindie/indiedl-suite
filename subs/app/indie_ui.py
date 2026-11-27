@@ -19,6 +19,7 @@ from tkinter import font as tkfont
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageTk
+
     PIL_OK = True
 except Exception:  # pragma: no cover - sin Pillow la app sigue funcionando
     PIL_OK = False
@@ -26,12 +27,12 @@ except Exception:  # pragma: no cover - sin Pillow la app sigue funcionando
 # ─────────────────────────────────────────────────────────────
 # PALETA / TIPOGRAFÍA
 # ─────────────────────────────────────────────────────────────
-BG = "#0D1116"          # fondo de ventana (IndieDL)
-BG_DEEP = "#0A0F14"     # consola / insets
+BG = "#0D1116"  # fondo de ventana (IndieDL)
+BG_DEEP = "#0A0F14"  # consola / insets
 BLACK = "#0A0D10"
-SURFACE = "#151B21"     # tarjetas
+SURFACE = "#151B21"  # tarjetas
 SURFACE_2 = "#1A2129"
-FIELD = "#20272E"       # inputs / botones oscuros
+FIELD = "#20272E"  # inputs / botones oscuros
 FIELD_H = "#2B333C"
 BORDER = "#303942"
 BORDER_SOFT = "#262F38"
@@ -82,7 +83,7 @@ def _rgb(color):
     c = color.lstrip("#")
     if len(c) == 3:
         c = "".join(ch * 2 for ch in c)
-    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+    return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4))
 
 
 def mix(a, b, t):
@@ -115,8 +116,7 @@ def _cached(key, builder):
     return value
 
 
-def rounded_image(w, h, radius, fill, border=None, border_w=1, glow=None,
-                  bgcolor=None):
+def rounded_image(w, h, radius, fill, border=None, border_w=1, glow=None, bgcolor=None):
     """Rectángulo redondeado antialias (2x + LANCZOS).
 
     Si se pasa `bgcolor`, la imagen se genera OPACA con ese color en las
@@ -152,13 +152,19 @@ def rounded_image(w, h, radius, fill, border=None, border_w=1, glow=None,
 
 
 def card_image(w, h, radius=12, fill=SURFACE, border=BORDER, bgcolor=None):
-    return rounded_image(w, h, radius, fill, border, 1,
-                         glow=None if fill == BLACK else "#1E262E",
-                         bgcolor=bgcolor)
+    return rounded_image(
+        w,
+        h,
+        radius,
+        fill,
+        border,
+        1,
+        glow=None if fill == BLACK else "#1E262E",
+        bgcolor=bgcolor,
+    )
 
 
-def rounded_photo(w, h, radius, fill, border=None, border_w=1, glow=None,
-                  bgcolor=None):
+def rounded_photo(w, h, radius, fill, border=None, border_w=1, glow=None, bgcolor=None):
     img = rounded_image(w, h, radius, fill, border, border_w, glow, bgcolor)
     if img is None:
         return None
@@ -199,7 +205,9 @@ def banner_image(width, height=104):
         target = W * 0.63
         while size > 12:
             try:
-                font = ImageFont.truetype(path, size) if path else ImageFont.load_default()
+                font = (
+                    ImageFont.truetype(path, size) if path else ImageFont.load_default()
+                )
             except Exception:
                 font = ImageFont.load_default()
             bbox = d.textbbox((0, 0), "INDIE NOW", font=font)
@@ -229,13 +237,25 @@ def banner_image(width, height=104):
                 r = inten * step * 0.60
                 if r > 0.8:
                     d.ellipse([xx - r, y - r, xx + r, y + r], fill="black")
-        d.polygon([(int(W * .095), 0), (int(W * .145), 0),
-                   (int(W * .095), int(H * .60)), (int(W * .055), int(H * .60))],
-                  fill="black")
+        d.polygon(
+            [
+                (int(W * 0.095), 0),
+                (int(W * 0.145), 0),
+                (int(W * 0.095), int(H * 0.60)),
+                (int(W * 0.055), int(H * 0.60)),
+            ],
+            fill="black",
+        )
 
-        d.rectangle([tx + bbox[0] - int(12 * s), ty + bbox[1] + int(th * .54),
-                     tx + bbox[2] + int(12 * s), ty + bbox[3] + int(4 * s)],
-                    fill="#FFF333")
+        d.rectangle(
+            [
+                tx + bbox[0] - int(12 * s),
+                ty + bbox[1] + int(th * 0.54),
+                tx + bbox[2] + int(12 * s),
+                ty + bbox[3] + int(4 * s),
+            ],
+            fill="#FFF333",
+        )
         d.text((tx, ty), text, font=font, fill="#0A0D10")
         img = img.resize((width, height), Image.LANCZOS)
         return img
@@ -250,6 +270,7 @@ def banner_photo(width, height=104):
 
 def icon_image(size=64):
     """Icono de ventana: cuadrado negro con 'IN' amarillo."""
+
     def build():
         if not PIL_OK:
             return None
@@ -257,18 +278,36 @@ def icon_image(size=64):
         S = size * s
         img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * .22), fill=BLACK,
-                            outline=YEL, width=max(2, int(S * .045)))
+        d.rounded_rectangle(
+            [0, 0, S - 1, S - 1],
+            radius=int(S * 0.22),
+            fill=BLACK,
+            outline=YEL,
+            width=max(2, int(S * 0.045)),
+        )
         path = _font_file("seguibl.ttf", "ariblk.ttf", "arialbd.ttf")
         try:
-            font = ImageFont.truetype(path, int(S * .50)) if path else ImageFont.load_default()
+            font = (
+                ImageFont.truetype(path, int(S * 0.50))
+                if path
+                else ImageFont.load_default()
+            )
         except Exception:
             font = ImageFont.load_default()
         text = "IN"
         bb = d.textbbox((0, 0), text, font=font)
-        d.text(((S - (bb[2] - bb[0])) // 2 - bb[0], (S - (bb[3] - bb[1])) // 2 - bb[1] - int(S * .03)),
-               text, font=font, fill=YEL)
-        d.rectangle([int(S * .20), int(S * .80), int(S * .80), int(S * .86)], fill=YEL)
+        d.text(
+            (
+                (S - (bb[2] - bb[0])) // 2 - bb[0],
+                (S - (bb[3] - bb[1])) // 2 - bb[1] - int(S * 0.03),
+            ),
+            text,
+            font=font,
+            fill=YEL,
+        )
+        d.rectangle(
+            [int(S * 0.20), int(S * 0.80), int(S * 0.80), int(S * 0.86)], fill=YEL
+        )
         return img.resize((size, size), Image.LANCZOS)
 
     return _cached(("icon", size), build)
@@ -292,15 +331,37 @@ def round_rect_item(cv, x1, y1, x2, y2, r, **kw):
     """Rectángulo redondeado dibujado en un Canvas (bordes suaves)."""
     r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
     pts = [
-        x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
-        x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
-        x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        x1 + r,
+        y1,
+        x2 - r,
+        y1,
+        x2,
+        y1,
+        x2,
+        y1 + r,
+        x2,
+        y2 - r,
+        x2,
+        y2,
+        x2 - r,
+        y2,
+        x1 + r,
+        y2,
+        x1,
+        y2,
+        x1,
+        y2 - r,
+        x1,
+        y1 + r,
+        x1,
+        y1,
     ]
     return cv.create_polygon(pts, smooth=True, splinesteps=24, **kw)
 
 
 def autowrap(widget, extra=24, minimum=140):
     host = widget.master
+
     def update(_=None):
         try:
             w = host.winfo_width()
@@ -308,6 +369,7 @@ def autowrap(widget, extra=24, minimum=140):
                 widget.configure(wraplength=max(minimum, w - extra))
         except tk.TclError:
             pass
+
     host.bind("<Configure>", update, add="+")
     try:
         widget.after(40, update)
@@ -327,8 +389,9 @@ def hline(parent, color=BORDER_SOFT, pady=0):
 class Rounded(tk.Frame):
     """Panel redondeado con un `body` normal para meter contenido."""
 
-    def __init__(self, master, fill=SURFACE, border=BORDER, radius=12, pad=14,
-                 bg=None, **kw):
+    def __init__(
+        self, master, fill=SURFACE, border=BORDER, radius=12, pad=14, bg=None, **kw
+    ):
         base = bg or master.cget("bg")
         super().__init__(master, bg=base, bd=0, highlightthickness=0, **kw)
         self._base = base
@@ -357,7 +420,9 @@ class Rounded(tk.Frame):
             return
         self._size = size
         try:
-            self.canvas.itemconfigure(self._win, width=max(1, event.width - self.pad * 2))
+            self.canvas.itemconfigure(
+                self._win, width=max(1, event.width - self.pad * 2)
+            )
         except tk.TclError:
             return
         self._schedule_paint()
@@ -394,12 +459,21 @@ class Rounded(tk.Frame):
             return
         if w < 4 or h < 4:
             return
-        photo = rounded_photo(w, h, self.radius, self.fill, self.border,
-                              bgcolor=self._base)
+        photo = rounded_photo(
+            w, h, self.radius, self.fill, self.border, bgcolor=self._base
+        )
         if photo is None:
             self.delete("all")
-            round_rect_item(self.canvas, 1, 1, w - 1, h - 1, self.radius,
-                            fill=self.fill, outline=self.border)
+            round_rect_item(
+                self.canvas,
+                1,
+                1,
+                w - 1,
+                h - 1,
+                self.radius,
+                fill=self.fill,
+                outline=self.border,
+            )
             return
         self._photo_cache = photo
         if self._item is None:
@@ -420,17 +494,45 @@ class Rounded(tk.Frame):
 class BrandButton(tk.Canvas):
     PALETTE = {
         "primary": dict(fill=YEL, hover=YEL_H, press="#E4D400", fg=BLACK, border=None),
-        "dark": dict(fill=FIELD, hover=FIELD_H, press="#192027", fg=TEXT, border=BORDER_FIELD),
-        "chip": dict(fill="#252C33", hover="#343D46", press="#1D242B", fg=YEL, border=BORDER),
-        "ghost": dict(fill=SURFACE, hover=SURFACE_2, press=FIELD, fg=MUTED, border=BORDER_SOFT),
-        "danger": dict(fill="#2A1417", hover="#3A1A1E", press="#201013", fg=RED, border="#4A2226"),
+        "dark": dict(
+            fill=FIELD, hover=FIELD_H, press="#192027", fg=TEXT, border=BORDER_FIELD
+        ),
+        "chip": dict(
+            fill="#252C33", hover="#343D46", press="#1D242B", fg=YEL, border=BORDER
+        ),
+        "ghost": dict(
+            fill=SURFACE, hover=SURFACE_2, press=FIELD, fg=MUTED, border=BORDER_SOFT
+        ),
+        "danger": dict(
+            fill="#2A1417", hover="#3A1A1E", press="#201013", fg=RED, border="#4A2226"
+        ),
     }
 
-    def __init__(self, master, text="", command=None, kind="primary", height=44,
-                 radius=10, font=None, bg=None, icon="", padx=12, cursor="hand2", **kw):
+    def __init__(
+        self,
+        master,
+        text="",
+        command=None,
+        kind="primary",
+        height=44,
+        radius=10,
+        font=None,
+        bg=None,
+        icon="",
+        padx=12,
+        cursor="hand2",
+        **kw,
+    ):
         base = bg or master.cget("bg")
-        super().__init__(master, height=height, bg=base, bd=0, highlightthickness=0,
-                         cursor=cursor, **kw)
+        super().__init__(
+            master,
+            height=height,
+            bg=base,
+            bd=0,
+            highlightthickness=0,
+            cursor=cursor,
+            **kw,
+        )
         self._base = base
         self._kind = kind if kind in self.PALETTE else "primary"
         self._text = text
@@ -478,18 +580,35 @@ class BrandButton(tk.Canvas):
         if w < 4 or h < 4:
             return
         fill, border, fg = self._fill()
-        photo = rounded_photo(w, h, self._radius, fill, border,
-                              1 if border else 0, None, bgcolor=self._base)
+        photo = rounded_photo(
+            w,
+            h,
+            self._radius,
+            fill,
+            border,
+            1 if border else 0,
+            None,
+            bgcolor=self._base,
+        )
         self._photo = photo
         self.delete("all")
         if photo is not None:
             self.create_image(0, 0, anchor="nw", image=photo)
         else:
-            round_rect_item(self, 1, 1, w - 1, h - 1, self._radius,
-                            fill=fill, outline=border or fill)
+            round_rect_item(
+                self,
+                1,
+                1,
+                w - 1,
+                h - 1,
+                self._radius,
+                fill=fill,
+                outline=border or fill,
+            )
         label = (self._icon + "  " + self._text).strip() if self._icon else self._text
-        self.create_text(w // 2, h // 2 - 1, text=label, fill=fg,
-                         font=self._font, anchor="center")
+        self.create_text(
+            w // 2, h // 2 - 1, text=label, fill=fg, font=self._font, anchor="center"
+        )
         if not self._enabled:
             try:
                 self.configure(cursor="arrow")
@@ -569,12 +688,16 @@ def _check_img(size, checked, hover, disabled=False):
         fill, edge = YEL, YEL
     else:
         fill, edge = ("#1B232B" if hover else "#161D24"), (YEL if hover else "#3B4652")
-    d.rounded_rectangle([2, 2, S - 3, S - 3], radius=r, fill=fill, outline=edge,
-                        width=int(S * 0.10))
+    d.rounded_rectangle(
+        [2, 2, S - 3, S - 3], radius=r, fill=fill, outline=edge, width=int(S * 0.10)
+    )
     if checked:
-        d.line([(S * .26, S * .52), (S * .44, S * .70), (S * .76, S * .33)],
-               fill=BLACK if not disabled else "#6B7683", width=int(S * 0.13),
-               joint="curve")
+        d.line(
+            [(S * 0.26, S * 0.52), (S * 0.44, S * 0.70), (S * 0.76, S * 0.33)],
+            fill=BLACK if not disabled else "#6B7683",
+            width=int(S * 0.13),
+            joint="curve",
+        )
     img = img.resize((size, size), Image.LANCZOS)
     photo = ImageTk.PhotoImage(img)
     _CHECK_CACHE[key] = photo
@@ -589,8 +712,18 @@ def check_photo(size, checked, hover=False, disabled=False):
 class BrandCheck(tk.Frame):
     """Fila seleccionable con caja amarilla y etiqueta."""
 
-    def __init__(self, master, text, variable, command=None, bg=None,
-                 font=None, size=21, pad=(0, 3), disabled=False):
+    def __init__(
+        self,
+        master,
+        text,
+        variable,
+        command=None,
+        bg=None,
+        font=None,
+        size=21,
+        pad=(0, 3),
+        disabled=False,
+    ):
         base = bg or master.cget("bg")
         super().__init__(master, bg=base)
         self.variable = variable
@@ -598,12 +731,26 @@ class BrandCheck(tk.Frame):
         self._bg = base
         self._hover = False
         self._disabled = disabled
-        self.box = tk.Canvas(self, width=size, height=size, bg=base, bd=0,
-                             highlightthickness=0, cursor="hand2")
+        self.box = tk.Canvas(
+            self,
+            width=size,
+            height=size,
+            bg=base,
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
         self.box.pack(side="left", pady=pad)
-        self.lbl = tk.Label(self, text=text, bg=base, fg=TEXT,
-                            font=font or (F_SEMI, 11), anchor="w", justify="left",
-                            cursor="hand2")
+        self.lbl = tk.Label(
+            self,
+            text=text,
+            bg=base,
+            fg=TEXT,
+            font=font or (F_SEMI, 11),
+            anchor="w",
+            justify="left",
+            cursor="hand2",
+        )
         self.lbl.pack(side="left", padx=(10, 0), fill="x", expand=True, pady=pad)
         self._size = size
         self._photo = None
@@ -643,11 +790,18 @@ class BrandCheck(tk.Frame):
         if photo is not None:
             self.box.create_image(0, 0, anchor="nw", image=photo)
         else:
-            self.box.create_rectangle(1, 1, self._size - 1, self._size - 1,
-                                      outline=YEL if checked else "#3B4652",
-                                      fill=YEL if checked else "", width=2)
-        self.lbl.configure(fg=(DIM if self._disabled else
-                               (YEL if self._hover else TEXT)))
+            self.box.create_rectangle(
+                1,
+                1,
+                self._size - 1,
+                self._size - 1,
+                outline=YEL if checked else "#3B4652",
+                fill=YEL if checked else "",
+                width=2,
+            )
+        self.lbl.configure(
+            fg=(DIM if self._disabled else (YEL if self._hover else TEXT))
+        )
 
     def set_enabled(self, enabled):
         self._disabled = not enabled
@@ -663,17 +817,33 @@ class BrandCheck(tk.Frame):
 # SELECTOR SEGMENTADO
 # ─────────────────────────────────────────────────────────────
 class Segmented(tk.Frame):
-    def __init__(self, master, options, variable, command=None, height=38,
-                 bg=None, font=None, gap=6):
+    def __init__(
+        self,
+        master,
+        options,
+        variable,
+        command=None,
+        height=38,
+        bg=None,
+        font=None,
+        gap=6,
+    ):
         base = bg or master.cget("bg")
         super().__init__(master, bg=base)
         self.variable = variable
         self.command = command
         self.buttons = {}
         for i, (value, label) in enumerate(options):
-            btn = BrandButton(self, text=label, kind="dark", height=height,
-                              radius=9, font=font or (F_BLACK, 10), bg=base,
-                              command=lambda v=value: self._choose(v))
+            btn = BrandButton(
+                self,
+                text=label,
+                kind="dark",
+                height=height,
+                radius=9,
+                font=font or (F_BLACK, 10),
+                bg=base,
+                command=lambda v=value: self._choose(v),
+            )
             btn.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else gap, 0))
             self.grid_columnconfigure(i, weight=1, uniform="seg")
             self.buttons[value] = btn
@@ -707,11 +877,13 @@ class Segmented(tk.Frame):
 # SELECT (menú oscuro propio)
 # ─────────────────────────────────────────────────────────────
 class BrandSelect(tk.Canvas):
-    def __init__(self, master, values, variable, command=None, height=42,
-                 bg=None, font=None):
+    def __init__(
+        self, master, values, variable, command=None, height=42, bg=None, font=None
+    ):
         base = bg or master.cget("bg")
-        super().__init__(master, height=height, bg=base, bd=0,
-                         highlightthickness=0, cursor="hand2")
+        super().__init__(
+            master, height=height, bg=base, bd=0, highlightthickness=0, cursor="hand2"
+        )
         self._base = base
         self._values = list(values)
         self.variable = variable
@@ -722,19 +894,19 @@ class BrandSelect(tk.Canvas):
         self._hover = False
         self._enabled = True
         self._size = (0, 0)
-        
+
         # IDs de los eventos para poder limpiarlos luego
         self._root_click_id = None
         self._root_config_id = None
         self._root_wheel_id = None
         self._root_unmap_id = None
         self._watch_id = None
-        
+
         self.bind("<Configure>", self._on_configure)
         self.bind("<Enter>", lambda e: self._hov(True))
         self.bind("<Leave>", lambda e: self._hov(False))
         self.bind("<ButtonRelease-1>", self._open)
-        
+
         try:
             variable.trace_add("write", lambda *_: self._draw())
         except Exception:
@@ -779,8 +951,7 @@ class BrandSelect(tk.Canvas):
         else:
             fill, border = (FIELD_H if self._hover else FIELD), BORDER_FIELD
             fg, arrow = TEXT, YEL
-        photo = rounded_photo(w, h, 9, fill, border, 1, None,
-                              bgcolor=self._base)
+        photo = rounded_photo(w, h, 9, fill, border, 1, None, bgcolor=self._base)
         self._photo = photo
         self.delete("all")
         if photo is not None:
@@ -790,9 +961,17 @@ class BrandSelect(tk.Canvas):
         text = self.variable.get() or "—"
         if len(text) > 46:
             text = text[:45] + "…"
-        self.create_text(14, h // 2 - 1, text=text, anchor="w", fill=fg, font=self._font)
-        self.create_text(w - 16, h // 2 - 2, text="▾", anchor="e", fill=arrow,
-                         font=(F_BODY, 12, "bold"))
+        self.create_text(
+            14, h // 2 - 1, text=text, anchor="w", fill=fg, font=self._font
+        )
+        self.create_text(
+            w - 16,
+            h // 2 - 2,
+            text="▾",
+            anchor="e",
+            fill=arrow,
+            font=(F_BODY, 12, "bold"),
+        )
 
     def _close(self, event=None):
         if self._watch_id is not None:
@@ -807,13 +986,13 @@ class BrandSelect(tk.Canvas):
             except Exception:
                 pass
             self._popup = None
-            
+
             # Desvincular todos los eventos que agregamos a la ventana raíz
             root = self.winfo_toplevel()
             for event_name, bind_id in [
                 ("<Button-1>", self._root_click_id),
                 ("<Configure>", self._root_config_id),
-                ("<Unmap>", self._root_unmap_id)
+                ("<Unmap>", self._root_unmap_id),
             ]:
                 if bind_id:
                     try:
@@ -825,7 +1004,7 @@ class BrandSelect(tk.Canvas):
                 _WHEEL_CLOSERS.remove(self)
             except ValueError:
                 pass
-            
+
             self._root_click_id = None
             self._root_config_id = None
             self._root_wheel_id = None
@@ -837,10 +1016,13 @@ class BrandSelect(tk.Canvas):
             return True
         try:
             import ctypes
+
             user32 = ctypes.windll.user32
             user32.GetForegroundWindow.restype = ctypes.c_void_p
             user32.GetWindowThreadProcessId.argtypes = [
-                ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
             fg = user32.GetForegroundWindow()
             if not fg:
                 return True
@@ -874,23 +1056,37 @@ class BrandSelect(tk.Canvas):
             return
 
         self._popup = tk.Toplevel(self)
-        self._popup.wm_overrideredirect(True) 
+        self._popup.wm_overrideredirect(True)
         self._popup.attributes("-topmost", True)
-        self._popup.configure(bg=BORDER_FIELD) 
-        
+        self._popup.configure(bg=BORDER_FIELD)
+
         frame = tk.Frame(self._popup, bg=SURFACE, bd=1, relief="solid")
         frame.pack(fill="both", expand=True, padx=1, pady=1)
 
         for value in self._values:
             selected = value == self.variable.get()
             label = ("●  " if selected else "    ") + str(value)
-            
-            lbl = tk.Label(frame, text=label, bg=SURFACE, fg=TEXT, anchor="w",
-                           padx=10, pady=6, font=(F_SEMI, 10), cursor="hand2")
+
+            lbl = tk.Label(
+                frame,
+                text=label,
+                bg=SURFACE,
+                fg=TEXT,
+                anchor="w",
+                padx=10,
+                pady=6,
+                font=(F_SEMI, 10),
+                cursor="hand2",
+            )
             lbl.pack(fill="x")
-            
+
             lbl.bind("<Enter>", lambda e, l=lbl: l.configure(bg=FIELD, fg=YEL))
-            lbl.bind("<Leave>", lambda e, l=lbl, v=selected: l.configure(bg=SURFACE, fg=YEL if v else TEXT))
+            lbl.bind(
+                "<Leave>",
+                lambda e, l=lbl, v=selected: l.configure(
+                    bg=SURFACE, fg=YEL if v else TEXT
+                ),
+            )
             lbl.bind("<Button-1>", lambda e, v=value: self._choose(v))
 
         self.update_idletasks()
@@ -898,37 +1094,37 @@ class BrandSelect(tk.Canvas):
 
         w = max(self.winfo_width(), self._popup.winfo_reqwidth())
         h = self._popup.winfo_reqheight()
-        
+
         x = self.winfo_rootx()
         y = self.winfo_rooty() + self.winfo_height()
-        
+
         if y + h > self.winfo_screenheight() - 8:
             y = max(8, self.winfo_rooty() - h)
 
         self._popup.geometry(f"{w}x{h}+{x}+{y}")
-        
+
         # Si el menú pierde el foco (ej. clic en otra app), se cierra
         self._popup.bind("<FocusOut>", lambda e: self._close())
 
         # En Windows el Toplevel overrideredirect no siempre recibe FocusOut.
         # Vigilamos la ventana activa: al cambiar a Resolve u otra app, se cierra.
         self._watch_id = self.after(180, self._watch_foreground)
-        
+
         # --- NUEVOS BINDS PARA EVITAR EL "BUGEo" ---
         root = self.winfo_toplevel()
-        
+
         # 1. Cerrar si se hace clic en otro lado de la app
         self._root_click_id = root.bind("<Button-1>", self._global_click, add="+")
-        
+
         # 2. Cerrar si la ventana principal se mueve o redimensiona
         self._root_config_id = root.bind("<Configure>", self._close, add="+")
-        
+
         # 3. Cerrar si se hace scroll en cualquier parte de la app. Se registra
         # en el despachador global: así no se toca el binding de la rueda.
         if self not in _WHEEL_CLOSERS:
             _WHEEL_CLOSERS.append(self)
         self._root_wheel_id = None
-        
+
         # 4. Cerrar si la ventana principal se minimiza
         self._root_unmap_id = root.bind("<Unmap>", self._close, add="+")
 
@@ -940,6 +1136,7 @@ class BrandSelect(tk.Canvas):
                 self.command()
             except Exception:
                 pass
+
 
 # ─────────────────────────────────────────────────────────────
 # PROGRESO
@@ -987,7 +1184,7 @@ class Meter(tk.Canvas):
         self._value += diff * 0.18
         self._draw()
         try:
-            self._job = self.after(16, self._step)
+            self._job = self.after(60, self._step)
         except tk.TclError:
             self._job = None
 
@@ -1008,8 +1205,9 @@ class Meter(tk.Canvas):
 class Spinner(tk.Canvas):
     def __init__(self, master, size=16, bg=None, color=YEL):
         base = bg or master.cget("bg")
-        super().__init__(master, width=size, height=size, bg=base, bd=0,
-                         highlightthickness=0)
+        super().__init__(
+            master, width=size, height=size, bg=base, bd=0, highlightthickness=0
+        )
         self._size = size
         self._color = color
         self._angle = 0
@@ -1020,9 +1218,17 @@ class Spinner(tk.Canvas):
     def _draw(self):
         self.delete("all")
         m = 2
-        self._arc = self.create_arc(m, m, self._size - m, self._size - m,
-                                    start=self._angle, extent=250, style="arc",
-                                    outline=self._color, width=2)
+        self._arc = self.create_arc(
+            m,
+            m,
+            self._size - m,
+            self._size - m,
+            start=self._angle,
+            extent=250,
+            style="arc",
+            outline=self._color,
+            width=2,
+        )
 
     def start(self):
         if self._running:
@@ -1046,10 +1252,19 @@ class Spinner(tk.Canvas):
         self._angle = (self._angle + 28) % 360
         self.delete("all")
         m = 2
-        self.create_arc(m, m, self._size - m, self._size - m, start=self._angle,
-                        extent=250, style="arc", outline=self._color, width=2)
+        self.create_arc(
+            m,
+            m,
+            self._size - m,
+            self._size - m,
+            start=self._angle,
+            extent=250,
+            style="arc",
+            outline=self._color,
+            width=2,
+        )
         try:
-            self._job = self.after(55, self._tick)
+            self._job = self.after(120, self._tick)
         except tk.TclError:
             self._running = False
 
@@ -1057,8 +1272,9 @@ class Spinner(tk.Canvas):
 class PulseDot(tk.Canvas):
     def __init__(self, master, size=12, bg=None, color=GREEN):
         base = bg or master.cget("bg")
-        super().__init__(master, width=size, height=size, bg=base, bd=0,
-                         highlightthickness=0)
+        super().__init__(
+            master, width=size, height=size, bg=base, bd=0, highlightthickness=0
+        )
         self._size = size
         self._color = color
         self._t = 0.0
@@ -1070,15 +1286,21 @@ class PulseDot(tk.Canvas):
         self.delete("all")
         c = self._size / 2
         r = 2.2 + self._t * 2.1
-        self.create_oval(c - r, c - r, c + r, c + r,
-                         fill=mix(self._color, "#1A2A20", self._t * 0.55), outline="")
+        self.create_oval(
+            c - r,
+            c - r,
+            c + r,
+            c + r,
+            fill=mix(self._color, "#1A2A20", self._t * 0.55),
+            outline="",
+        )
         self._t += 0.06 * self._dir
         if self._t >= 1:
             self._t, self._dir = 1.0, -1
         elif self._t <= 0:
             self._t, self._dir = 0.0, 1
         try:
-            self._job = self.after(45, self._tick)
+            self._job = self.after(500, self._tick)
         except tk.TclError:
             self._job = None
 
@@ -1135,8 +1357,15 @@ class SlimScrollbar(tk.Canvas):
     """
 
     def __init__(self, master, command, width=10, bg=BG):
-        super().__init__(master, width=width, height=1, bg=bg, bd=0,
-                         highlightthickness=0, takefocus=0)
+        super().__init__(
+            master,
+            width=width,
+            height=1,
+            bg=bg,
+            bd=0,
+            highlightthickness=0,
+            takefocus=0,
+        )
         self.command = command
         self._first, self._last = 0.0, 1.0
         self._drag = None
@@ -1189,13 +1418,19 @@ class SlimScrollbar(tk.Canvas):
         if (self._last - self._first) >= 0.999:
             return  # todo el contenido visible: no ocupamos lugar visual
         cx = w / 2
-        round_rect_item(self, cx - 1, 2, cx + 1, h - 2, 1,
-                        fill="#1A222A", outline="")
+        round_rect_item(self, cx - 1, 2, cx + 1, h - 2, 1, fill="#1A222A", outline="")
         _, top, bottom = self._geometry()
         thumb_w = 6 if self._hover else 4
-        round_rect_item(self, cx - thumb_w / 2, top, cx + thumb_w / 2, bottom,
-                        thumb_w / 2,
-                        fill="#5C6A77" if self._hover else "#46525E", outline="")
+        round_rect_item(
+            self,
+            cx - thumb_w / 2,
+            top,
+            cx + thumb_w / 2,
+            bottom,
+            thumb_w / 2,
+            fill="#5C6A77" if self._hover else "#46525E",
+            outline="",
+        )
 
     # ---- arrastre ----
     def _press(self, event):
@@ -1211,8 +1446,12 @@ class SlimScrollbar(tk.Canvas):
         if self._drag is None:
             return
         try:
-            self.command("moveto", max(0.0, min(
-                1.0, (event.y - self._drag) / max(1, self.winfo_height()))))
+            self.command(
+                "moveto",
+                max(
+                    0.0, min(1.0, (event.y - self._drag) / max(1, self.winfo_height()))
+                ),
+            )
         except Exception:
             pass
 
@@ -1237,11 +1476,9 @@ class ScrollArea(tk.Frame):
 
     def __init__(self, master, bg=BG, pad=22):
         super().__init__(master, bg=bg, bd=0, highlightthickness=0)
-        self.canvas = tk.Canvas(self, bg=bg, bd=0, highlightthickness=0,
-                                takefocus=0)
+        self.canvas = tk.Canvas(self, bg=bg, bd=0, highlightthickness=0, takefocus=0)
         self.inner = tk.Frame(self.canvas, bg=bg)
-        self._win = self.canvas.create_window(pad, 18, window=self.inner,
-                                              anchor="nw")
+        self._win = self.canvas.create_window(pad, 18, window=self.inner, anchor="nw")
         self.bar = SlimScrollbar(self, command=self._scrollbar_command, bg=bg)
         self.canvas.configure(yscrollcommand=self._on_scroll)
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -1319,12 +1556,19 @@ class ScrollArea(tk.Frame):
             x, y = self.winfo_pointerxy()
             if not self.winfo_ismapped():
                 return None
-            if not (self.winfo_rootx() <= x < self.winfo_rootx() + self.winfo_width()
-                    and self.winfo_rooty() <= y < self.winfo_rooty() + self.winfo_height()):
+            if not (
+                self.winfo_rootx() <= x < self.winfo_rootx() + self.winfo_width()
+                and self.winfo_rooty() <= y < self.winfo_rooty() + self.winfo_height()
+            ):
                 return None
             widget = self.winfo_containing(x, y)
             if widget is not None and widget.winfo_class() in (
-                    "Text", "Listbox", "TCombobox", "Spinbox", "TSpinbox"):
+                "Text",
+                "Listbox",
+                "TCombobox",
+                "Spinbox",
+                "TSpinbox",
+            ):
                 return None  # ese widget conserva su scroll nativo
         except Exception:
             return None

@@ -1,0 +1,16 @@
+[package]
+name = "subs-now-spike"
+version = "0.1.0"
+description = "Spike Tauri de Subs-Now: carcasa Rust con motor Python como sidecar"
+authors = ["Indie Now"]
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+rand = "0.8"
