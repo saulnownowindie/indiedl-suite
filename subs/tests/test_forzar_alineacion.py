@@ -63,8 +63,20 @@ class ForcedAlignmentTests(unittest.TestCase):
         segmentos = fa.merge_repeats(etiquetas, np.ones(len(etiquetas)))
         self.assertEqual(
             [s for s in fa.get_spans([1, 2], segmentos, 0)],
-            [(0, 3, 1.0), (3, 6, 1.0)],
+            [(2, 3, 1.0), (3, 6, 1.0)],
         )
+
+    def test_primer_y_ultima_palabra_no_se_estiran_hasta_limites(self):
+        # Silencio, palabra, silencio, palabra, silencio. La primera no
+        # debe arrancar en 0 ni la última terminar en el fin del audio.
+        secuencia = [0] * 5 + [1] * 2 + [0] * 5 + [2] * 2 + [0] * 5
+        etiquetas, _ = fa.forced_align(emisiones(secuencia), [1, 2], 0)
+        segmentos = fa.merge_repeats(etiquetas, np.ones(len(etiquetas)))
+        spans = fa.get_spans([1, 2], segmentos, 0)
+        self.assertGreater(spans[0][0], 0)
+        self.assertLess(spans[0][0], 8)
+        self.assertLess(spans[1][1], len(secuencia))
+        self.assertGreater(spans[1][1], len(secuencia) - 8)
 
     def test_forced_align_con_repeticiones_adyacentes(self):
         etiquetas, _ = fa.forced_align(emisiones([1, 0, 1, 1, 0, 0]), [1, 1], 0)

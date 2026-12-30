@@ -1,0 +1,45 @@
+Descargar playlists / canciones
+==============================
+
+Usá este programa para pegar una o varias URLs de YouTube/YouTube Music (u
+otro sitio compatible con yt-dlp) y descargar cada canción como MP3 separado.
+
+Cómo usarla
+-----------
+1. Abrí "Descargar Playlist.bat".
+2. Pegá las URLs, una por línea. Podés pegar varias playlists o canciones.
+3. Elegí calidad: Alta MP3 o Básica MP3.
+4. Elegí la carpeta de salida. Por defecto queda en Music/IndieNow_Playlists.
+5. Podés poner un máximo de canciones por playlist (0 = todas).
+6. Presioná "Ver canciones" para revisar la lista antes de descargar.
+7. Presioná "Descargar".
+
+Si ya descargaste algo, el programa usa un archivo de archivado por calidad
+para no volver a descargar lo mismo. Si cambiás de calidad, vuelve a
+descargar en esa calidad y reemplaza el archivo. Marcá "Forzar" solo si
+querés sobrescribir sin respetar el archivado.
+
+Limitaciones
+-----------
+- Solo produce MP3. No convierte a otra calidad ni separa una pista continua
+  que venga dentro de un único video. Si el enlace es un solo video, se
+  descarga como un archivo; para canciones separadas necesitás una playlist
+  o los timestamps.
+- Si YouTube pide login o confirmación, refrescá las cookies desde IndieDL
+  (la tarea automática suele hacerlo) y volvé a intentar.
+- Si YouTube devuelve solo miniaturas o el formato no está disponible, el
+  programa marca error y no cuenta la descarga como terminada. Necesita un
+  runtime de JavaScript (Node.js, Bun o Deno) para resolver el desafío de
+  YouTube: si tenés Node instalado se usa solo; si no, instalalo desde
+  https://nodejs.org y volvé a intentar. También revisá las cookies.
+- Si alguna canción no está disponible (privada, borrada o restringida), el
+  programa sigue con las demás y al final informa cuántas descargó y cuáles
+  faltan. No marca toda la descarga como error.
+- Descargá solo contenido que tengas derecho o licencia para usar. El programa
+  no verifica derechos.
+
+Archivos
+--------
+playlist_downloader.py  Programa principal.
+Descargar Playlist.bat  Atajo para Windows.
+Descargar Playlist.sh   Atajo para Linux/macOS.

@@ -43,8 +43,12 @@ BLOQUES_NS = load_funcs(
     (
         "limpiar_puntuacion_final",
         "_envolver_comillas",
+        "_clip_de_intervalo",
+        "_es_palabra_corta",
         "_agrupar_por_n",
         "_estirar_cues_minimo",
+        "_duracion_objetivo",
+        "_ajustar_duracion_minima",
         "armar_bloques",
     ),
     {
@@ -96,7 +100,7 @@ class PalabrasPorCueTests(unittest.TestCase):
     def test_grupos_no_se_solapan(self):
         bloques = BLOQUES_NS["armar_bloques"](palabras(9), 2)
         for anterior, siguiente in zip(bloques, bloques[1:]):
-            self.assertLessEqual(siguiente[1], anterior[2])
+            self.assertGreaterEqual(siguiente[1], anterior[2] - 1e-6)
 
     def test_modo_4_une_conectores_sin_comillas(self):
         if str(APP) not in sys.path:
@@ -185,17 +189,21 @@ class ConfigYOpcionesTests(unittest.TestCase):
         import json
         import math
         import os
+        import tempfile
 
         ns = {
             "os": os,
             "json": json,
             "math": math,
-            "CONFIG_FILE": "/tmp/opencode/config_inexistente_para_tests.json",
+            "CONFIG_FILE": os.path.join(
+                tempfile.gettempdir(),
+                "subs_now_config_inexistente_para_tests.json",
+            ),
             "SOLO": "(SRT como pista de subtítulos)",
             "IDIOMAS_VALIDOS": ("auto", "es", "en"),
             "NOMBRES_IDIOMA": ("es", "en"),
             "ESTILOS_TRAD": ("palabras", "frases"),
-            "PALABRAS_POR_CUE_VALIDOS": (1, 2, 3),
+            "PALABRAS_POR_CUE_VALIDOS": (1, 2, 3, 4),
             "_motor_usado": "Whisper (faster-whisper)",
         }
         for nombre in ("cargar_config", "_calibracion_motor", "_offset_motor"):
@@ -263,17 +271,15 @@ class ConfigYOpcionesTests(unittest.TestCase):
         off, der, _, _ = self.ns["_calibracion_motor"](cfg)
         self.assertEqual((off, der), (0.9, 0.7))
 
-    def test_modo_1_respeta_el_grupo_del_guion(self):
+    def test_modo_1_no_agrupa_ni_pone_comillas(self):
         pal = [
             ["uno", 0.0, 0.3, "juan"],
             ["dos", 0.3, 0.6, "juan"],
             ["tres", 0.7, 1.0, None],
         ]
         bloques = BLOQUES_NS["armar_bloques"](pal, 1)
-        self.assertEqual(len(bloques), 2)
-        self.assertIn("uno", bloques[0][0])
-        self.assertIn("dos", bloques[0][0])
-        self.assertEqual(bloques[1][0], "tres")
+        self.assertEqual([b[0] for b in bloques], ["uno", "dos", "tres"])
+        self.assertFalse(any("“" in b[0] or "”" in b[0] for b in bloques))
 
     def test_corte_por_duracion_maxima(self):
         # Tres palabras muy largas: aunque quepan en un grupo de 3, se corta.
@@ -298,6 +304,8 @@ class ConfigYOpcionesTests(unittest.TestCase):
         ruta = APP / "subtitulos_ui.py"
         spec = importlib.util.spec_from_file_location("ui_test", ruta)
         ui = importlib.util.module_from_spec(spec)
+        if str(APP) not in sys.path:
+            sys.path.insert(0, str(APP))
         spec.loader.exec_module(ui)
         App = ui.SubtitulosApp
 
@@ -336,13 +344,14 @@ class DuracionMinimaTests(unittest.TestCase):
         self.assertAlmostEqual(out[0][2], 1.6)
         self.assertLess(out[0][2], out[1][1])  # sin solape
 
-    def test_estira_hacia_atras_si_no_alcance_adelante(self):
+    def test_no_estira_hacia_atras(self):
         estirar = BLOQUES_NS["_estirar_cues_minimo"]
         bl = [["uno", 0.0, 0.2, None], ["dos", 0.25, 0.45, None]]
         out = estirar(bl, 0.6)
-        self.assertAlmostEqual(out[1][2], 0.85)
-        self.assertAlmostEqual(out[1][1], 0.25)
-        self.assertGreater(out[1][1], out[0][2])  # conserva la separación
+        self.assertAlmostEqual(out[0][1], 0.0)
+        self.assertAlmostEqual(out[1][1], 0.25)  # nunca empieza antes del audio
+        self.assertAlmostEqual(out[0][2], 0.23)
+        self.assertAlmostEqual(out[1][2], 0.45)  # sin hueco siguiente, no inventa
 
     def test_sin_hueco_no_fuerza_solape(self):
         estirar = BLOQUES_NS["_estirar_cues_minimo"]
@@ -351,30 +360,179 @@ class DuracionMinimaTests(unittest.TestCase):
         self.assertLessEqual(out[0][2], out[1][1])
         self.assertLessEqual(out[1][1], out[1][2])
 
-    def test_cero_desactiva_y_ultimo_cue_crece(self):
+    def test_cero_desactiva_y_ultimo_cue_no_inventa_tiempo(self):
         estirar = BLOQUES_NS["_estirar_cues_minimo"]
         bl = [["uno", 0.0, 0.1, None]]
         self.assertEqual(estirar(bl, 0.0), bl)
-        self.assertAlmostEqual(estirar(bl, 0.5)[0][2], 0.5)
+        self.assertAlmostEqual(estirar(bl, 0.5)[0][2], 0.1)
+        self.assertAlmostEqual(
+            estirar(bl, 0.5, limites=[[0.0, 0.4]])[0][2], 0.4
+        )
 
     def test_armar_bloques_pasa_la_duracion_minima(self):
         armar = BLOQUES_NS["armar_bloques"]
         pal = [
             ["uno", 0.0, 0.15, None],
-            ["dos", 0.8, 0.95, None],
+            ["dos", 2.0, 2.15, None],
         ]
         sin = armar(pal, 1, 0.0)
-        con = armar(pal, 1, 0.5)
+        con = armar(pal, 1, 1.0)
         self.assertLess(sin[0][2] - sin[0][1], 0.2)
-        self.assertAlmostEqual(con[0][2] - con[0][1], 0.5)
+        self.assertGreaterEqual(con[0][2] - con[0][1], 1.0)
+        self.assertEqual(len(con), 2)
         self.assertLess(con[0][2], con[1][1])
 
+    def test_minimo_une_como_mucho_dos_palabras_y_solo_parejas_coherentes(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        # Habla continua (0.2 s por palabra, huecos de 0.02 s): no hay dónde
+        # estirar. "cuál de los dos sos vos" debe quedar en parejas naturales,
+        # nunca en un cue de 3-4 palabras ni en "dos sos" / "cuál de los".
+        textos = ["cuál", "de", "los", "dos", "sos", "vos"]
+        pal = [
+            [t, i * 0.22, i * 0.22 + 0.20, None] for i, t in enumerate(textos)
+        ]
+        con = armar(pal, 1, 1.0)
+        for b in con:
+            self.assertLessEqual(len(b[0].split()), 2, b)
+        unidos = [b[0] for b in con if " " in b[0]]
+        self.assertIn("de los", unidos)
+        self.assertIn("sos vos", unidos)
+        self.assertNotIn("cuál de los", unidos)
+        self.assertNotIn("dos sos", unidos)
+        self.assertEqual(
+            " ".join(b[0] for b in con).split(), textos
+        )
+        for anterior, siguiente in zip(con, con[1:]):
+            self.assertGreaterEqual(siguiente[1], anterior[2] - 1e-6)
+
+    def test_modo_1_no_pega_un_conector_al_final_del_cue_anterior(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        textos = ["obsesión", "Y", "eso", "se", "siente"]
+        pal = [
+            [t, i * 0.22, i * 0.22 + 0.20, None] for i, t in enumerate(textos)
+        ]
+        con = armar(pal, 1, 1.0)
+        for b in con:
+            self.assertLessEqual(len(b[0].split()), 2, b)
+            self.assertFalse(b[0].endswith(" Y"), b)
+        self.assertIn("Y eso", [b[0] for b in con])
+        self.assertNotIn("obsesión Y", [b[0] for b in con])
+        self.assertEqual(" ".join(b[0] for b in con).split(), textos)
+
+    def test_modo_1_palabras_de_contenido_quedan_solas(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        textos = ["historia", "vampiro", "rock", "oscuro"]
+        pal = [
+            [t, i * 0.22, i * 0.22 + 0.20, None] for i, t in enumerate(textos)
+        ]
+        con = armar(pal, 1, 1.0)
+        self.assertEqual([b[0] for b in con], textos)
+
+    def test_pausa_larga_no_une_frases(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        pal = [["uno", 0.0, 0.2, None], ["dos", 3.0, 3.2, None]]
+        con = armar(pal, 1, 1.0, limites=[[0.0, 4.0]])
+        self.assertEqual(len(con), 2)
+        self.assertGreaterEqual(con[0][2] - con[0][1], 1.0)
+        self.assertGreaterEqual(con[1][2] - con[1][1], 1.0)
+        self.assertLess(con[0][2], con[1][1])
+        self.assertGreaterEqual(con[0][1], 0.0)
+        self.assertGreaterEqual(con[1][1], 3.0)
+
+    def test_modo_1_palabra_solo_puntuacion_no_rompe(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        pal = [
+            ["hola", 0.0, 0.2, None],
+            ["...", 0.2, 0.4, None],
+            ["vampiro", 0.4, 0.6, None],
+        ]
+        con = armar(pal, 1, 0.5)
+        self.assertEqual([b[0] for b in con], ["hola", "vampiro"])
+
+    def test_modo_1_no_une_a_traves_de_fin_de_frase(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        textos = ["No.", "El", "vampiro"]
+        pal = [
+            [t, i * 0.22, i * 0.22 + 0.20, None] for i, t in enumerate(textos)
+        ]
+        con = armar(pal, 1, 1.0)
+        unidos = [b[0] for b in con]
+        self.assertEqual(unidos, ["No", "El vampiro"])
+
+    def test_modo_1_no_confunde_pronombres_acentuados_con_articulos(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        for a, b in (
+            ("Él", "vampiro"),
+            ("Tú", "rock"),
+            ("Mí", "vampiro"),
+            ("Sé", "vampiro"),
+        ):
+            pal = [[a, 0.0, 0.2, None], [b, 0.22, 0.42, None]]
+            con = armar(pal, 1, 1.0)
+            self.assertEqual([c[0] for c in con], [a, b])
+
+    def test_modo_1_conector_i_con_guion_no_queda_colgado(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        for conector in ("I", "—Y"):
+            textos = ["obsesión", conector, "eso"]
+            pal = [
+                [t, i * 0.22, i * 0.22 + 0.20, None]
+                for i, t in enumerate(textos)
+            ]
+            con = armar(pal, 1, 1.0)
+            unidos = [b[0] for b in con]
+            for b in con:
+                self.assertFalse(b[0].endswith(" " + conector), b)
+            self.assertIn(conector + " eso", unidos)
+            self.assertNotIn("obsesión " + conector, unidos)
+        # "de i": la preposición no arrastra al conector i.
+        pal = [
+            ["de", 0.0, 0.2, None],
+            ["i", 0.22, 0.42, None],
+            ["vampiro", 0.44, 0.64, None],
+        ]
+        con = armar(pal, 1, 1.0)
+        self.assertNotIn("de i", [b[0] for b in con])
+
+    def test_modo_1_pausa_real_larga_no_se_une_aunque_el_cue_se_estire(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        for a, b in (("de", "los"), ("la", "voz")):
+            pal = [[a, 0.0, 0.2, None], [b, 1.25, 1.45, None]]
+            con = armar(pal, 1, 2.0)
+            self.assertEqual([c[0] for c in con], [a, b])
+            for anterior, siguiente in zip(con, con[1:]):
+                self.assertGreaterEqual(siguiente[1], anterior[2] - 1e-6)
+
+    def test_modo_1_no_une_fuera_de_clip(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        pal = [["de", 0.0, 0.2, None], ["los", 0.22, 0.42, None]]
+        con = armar(pal, 1, 1.0, limites=[[10.0, 11.0]])
+        self.assertEqual([c[0] for c in con], ["de", "los"])
+
+    def test_modos_2_3_4_con_minimo_respetan_su_agrupado(self):
+        armar = BLOQUES_NS["armar_bloques"]
+        if str(APP) not in sys.path:
+            sys.path.insert(0, str(APP))
+        import conectores
+
+        dic = conectores.construir_diccionario(dinamico=False, usar_cache=False)
+        for modo in (2, 3, 4):
+            base = armar(palabras(6, paso=0.25, dur=0.20), modo, 0.0, dic)
+            con = armar(palabras(6, paso=0.25, dur=0.20), modo, 0.5, dic)
+            self.assertEqual(
+                [b[0] for b in con], [b[0] for b in base], modo
+            )
+
     def test_config_clampa_y_valor_por_defecto(self):
+        ConfigYOpcionesTests.setUpClass()
         caso = ConfigYOpcionesTests()
         cfg = caso._config(duracion_min_cue_s=9)
         self.assertEqual(cfg["duracion_min_cue_s"], 3.0)
         self.assertEqual(
-            caso._config(duracion_min_cue_s="mal")["duracion_min_cue_s"], 0.6
+            caso._config(duracion_min_cue_s="mal")["duracion_min_cue_s"], 0.5
+        )
+        self.assertEqual(
+            caso._config()["duracion_min_cue_s"], 0.5
         )
 
 

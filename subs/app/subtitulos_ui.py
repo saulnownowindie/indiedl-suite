@@ -440,7 +440,7 @@ class SubtitulosApp:
             value=str(self.cfg.get("palabras_por_cue", 1))
         )
         self.v_dur_min = tk.StringVar(
-            value=str(self.cfg.get("duracion_min_cue_s", 0.6))
+            value=str(self.cfg.get("duracion_min_cue_s", 0.5))
         )
         self.v_forzar = tk.BooleanVar(
             value=bool(self.cfg.get("usar_forced_alignment", False))
@@ -996,6 +996,18 @@ class SubtitulosApp:
             font=(iu.F_BODY, 10),
         ).pack(side="right", fill="x", expand=True, ipady=6)
         self.v_dur_min.trace_add("write", self._guardar)
+        tk.Label(
+            body,
+            text=(
+                "Si una palabra corta no alcanza la duración, se estira sólo "
+                "hacia adelante o se une con una vecina del mismo clip; nunca "
+                "empieza antes del audio ni invade el clip siguiente."
+            ),
+            bg=iu.SURFACE,
+            fg=iu.MUTED,
+            font=(iu.F_BODY, 8),
+            justify="left",
+        ).pack(anchor="w", pady=(2, 0))
 
         chk_forzar = iu.BrandCheck(
             body,
@@ -1658,11 +1670,11 @@ class SubtitulosApp:
 
     @staticmethod
     def _dur_min_val(valor):
-        """Duración mínima en segundos: 0.0..3.0, 0 desactiva el estirado."""
+        """Duración mínima en segundos: 0.0..3.0, 0 desactiva el ajuste."""
         try:
             v = float(str(valor).strip())
         except (TypeError, ValueError):
-            return 0.6
+            return 0.5
         if not math.isfinite(v):
             return 0.0
         return max(0.0, min(3.0, v))

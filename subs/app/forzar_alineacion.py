@@ -317,20 +317,31 @@ def get_spans(targets, segments, blank):
         frames_score = seg["end"] - seg["start"]
         if k > 0 and segments[k - 1]["label"] == blank:
             previo = segments[k - 1]
-            inicio = (
-                previo["start"] if n == 0 else (previo["start"] + previo["end"]) // 2
-            )
+            if n == 0:
+                # No se estira la primera palabra hasta el inicio del audio:
+                # con una intro instrumental eso le asignaría 30 s a la
+                # primera palabra. Solo se admite un pequeño margen.
+                inicio = start
+            else:
+                medio = (previo["start"] + previo["end"]) // 2
+                # Máximo 0.2 s hacia la izquierda, sin pasar del inicio del
+                # silencio anterior ni de la palabra.
+                limite = max(previo["start"], start - 0.20 / FRAME_SEC)
+                inicio = max(limite, min(medio, start))
             if inicio < start:
                 peso += previo["score"] * (start - inicio)
                 frames_score += start - inicio
                 start = inicio
         if k + 1 < len(segments) and segments[k + 1]["label"] == blank:
             siguiente = segments[k + 1]
-            fin = (
-                siguiente["end"]
-                if n + 1 == len(targets)
-                else (siguiente["start"] + siguiente["end"]) // 2
-            )
+            if n + 1 == len(targets):
+                # Igual con la última palabra: no se estira hasta el final
+                # del audio (fin de canción, silencio, outro).
+                fin = end
+            else:
+                medio = (siguiente["start"] + siguiente["end"]) // 2
+                limite = min(siguiente["end"], end + 0.20 / FRAME_SEC)
+                fin = min(limite, max(medio, end))
             if fin > end:
                 peso += siguiente["score"] * (fin - end)
                 frames_score += fin - end
@@ -456,13 +467,41 @@ def alinear_palabras(palabras, samples, ruta_modelo=None, progreso=None):
         duracion = len(muestras) / SAMPLE_RATE
         salida, confianzas = [], []
         ultimo_fin = 0.0
-        for palabra, (ai, bi) in zip(palabras, rangos):
+        originales = [(float(p[1]), float(p[2])) for p in palabras]
+        descartadas = 0
+        for idx, (palabra, (ai, bi)) in enumerate(zip(palabras, rangos)):
             seleccion = spans[ai:bi]
             if not seleccion:
                 return None, "una palabra quedó sin spans"
             a = min(s[0] for s in seleccion)
             b = max(s[1] for s in seleccion)
             score = sum(s[2] for s in seleccion) / len(seleccion)
+            confianza = math.exp(max(-50.0, min(0.0, score)))
+            s_orig, e_orig = originales[idx]
+            d_orig = max(0.0, e_orig - s_orig)
+            # Los spans están en frames; los originales, en segundos.
+            s_orig_f = s_orig / FRAME_SEC
+            e_orig_f = e_orig / FRAME_SEC
+            # Limites con las palabras vecinas: una alineación no debe
+            # comerse la palabra anterior ni la siguiente.
+            a = max(a, s_orig_f - 0.80 / FRAME_SEC, 0.0)
+            b = min(b, e_orig_f + 0.80 / FRAME_SEC)
+            if idx > 0:
+                a = max(a, originales[idx - 1][1] / FRAME_SEC + 0.02 / FRAME_SEC)
+            if idx + 1 < len(palabras):
+                b = min(b, originales[idx + 1][0] / FRAME_SEC - 0.02 / FRAME_SEC)
+            # Si el CTC empuja una palabra a una duración absurda (intro
+            # instrumental, silencio largo, corchea) se conserva el tiempo
+            # original en vez de mostrar un cue de 30 s.
+            max_dur_f = max(1.5, d_orig * 3.0) / FRAME_SEC
+            plausibile = (
+                confianza >= 0.20
+                and (b - a) <= max_dur_f
+                and b > a + 0.02 / FRAME_SEC
+            )
+            if not plausibile:
+                a, b = s_orig_f, e_orig_f
+                descartadas += 1
             t_ini = max(0.0, min(duracion, a * FRAME_SEC))
             t_fin = min(duracion, max(t_ini + FRAME_SEC, b * FRAME_SEC))
             if t_ini < ultimo_fin:  # nunca retroceder
@@ -484,6 +523,7 @@ def alinear_palabras(palabras, samples, ruta_modelo=None, progreso=None):
         return salida, (
             f"{len(salida)} palabras alineadas · confianza media {media:.3f} "
             f"· {len(emisiones)} frames"
+            + (f" · {descartadas} conservadas por sospechosas" if descartadas else "")
         )
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"

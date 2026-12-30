@@ -3,6 +3,10 @@
 # su propio venv. Instalar torch aquí sería ~3 GB que la app no usa.
 customtkinter
 yt-dlp
+# yt-dlp nightly requiere impersonación de Chrome 154; curl_cffi 0.17.1 es
+# la primera versión que lo soporta. Sin esto, TikTok falla con
+# "Impersonating chrome154 is not supported".
+curl_cffi==0.17.1
 # Modo IMAGEN (gallery-dl): la extensión lo usa para pins de Pinterest y
 # postings de X/Instagram. Sin esto el botón de imágenes queda deshabilitado.
 gallery-dl>=1.32

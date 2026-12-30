@@ -90,8 +90,7 @@ def preparar_cuda() -> list[str]:
     return [str(p) for p in rutas]
 
 
-def nvidia_info() -> str | None:
-    """Devuelve el nombre de una GPU NVIDIA disponible o None si no se detecta."""
+def _nvidia_smi_exe() -> str | None:
     exe = shutil.which("nvidia-smi")
     if not exe and os.name == "nt":
         candidatos = [
@@ -100,22 +99,72 @@ def nvidia_info() -> str | None:
             / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
         ]
         exe = next((str(p) for p in candidatos if p.is_file()), None)
+    return exe
+
+
+def _consultar_smi(argumentos: list[str]) -> str | None:
+    exe = _nvidia_smi_exe()
     if not exe:
         return None
     try:
         result = subprocess.run(
-            [exe, "--query-gpu=name", "--format=csv,noheader"],
+            [exe, *argumentos],
             capture_output=True,
             text=True,
             timeout=8,
             check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        nombre = next((line.strip() for line in result.stdout.splitlines()
-                       if line.strip()), "")
-        return nombre or None
+        return result.stdout
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def nvidia_info() -> str | None:
+    """Devuelve el nombre de una GPU NVIDIA disponible o None si no se detecta."""
+    salida = _consultar_smi(["--query-gpu=name", "--format=csv,noheader"])
+    if not salida:
+        return None
+    nombre = next((line.strip() for line in salida.splitlines()
+                   if line.strip()), "")
+    return nombre or None
+
+
+def vram_libre_mb() -> int | None:
+    """VRAM libre de la primera GPU NVIDIA, en MiB, o None si no se sabe."""
+    salida = _consultar_smi(
+        ["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
+    if not salida:
+        return None
+    for linea in salida.splitlines():
+        try:
+            return int(float(linea.strip()))
+        except ValueError:
+            continue
+    return None
+
+
+def procesos_gpu(limite: int = 4) -> list[str]:
+    """Procesos que más VRAM usan en la GPU (para diagnosticar OOM)."""
+    salida = _consultar_smi(
+        ["--query-compute-apps=pid,process_name,used_memory",
+         "--format=csv,noheader,nounits"])
+    if not salida:
+        return []
+    procesos = []
+    for linea in salida.splitlines():
+        partes = linea.rsplit(",", 2)
+        if len(partes) != 3:
+            continue
+        pid, nombre, usado = (p.strip() for p in partes)
+        try:
+            mb = int(float(usado))
+        except ValueError:
+            continue
+        nombre = Path(nombre).name or nombre or f"pid {pid}"
+        procesos.append((mb, f"{nombre} {mb} MB"))
+    procesos.sort(reverse=True)
+    return [texto for _, texto in procesos[:limite]]
 
 
 _DLL_HANDLES = []

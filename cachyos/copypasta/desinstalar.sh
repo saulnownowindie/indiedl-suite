@@ -7,6 +7,7 @@ PREFIX="${COPYPASTA_DIR:-$UTIL/Copy Pasta V2}"
 
 echo "Se va a borrar el port Linux de:"
 echo "  $PREFIX/Copy Paste UI.lua"
+echo "  $PREFIX/Copy Pasta V2 - Pegar Directo.lua"
 echo "  $PREFIX/CopyPastaHelper.py"
 echo "  $PREFIX/venv"
 echo
@@ -24,5 +25,6 @@ else
   echo "  (no borro Copy Paste UI.lua: no parece el port Linux)"
 fi
 rm -f "$PREFIX/CopyPastaHelper.py"
+rm -f "$PREFIX/Copy Pasta V2 - Pegar Directo.lua"
 rm -rf "$PREFIX/venv"
 echo "Listo. Reiniciá Resolve o usá Workspace > Scripts > Update Scripts."

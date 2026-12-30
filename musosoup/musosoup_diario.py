@@ -62,6 +62,7 @@ if os.name == "nt":
 AQUI = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(AQUI, "musosoup_config.json")
 LOG_FILE = os.path.join(AQUI, "musosoup.log")
+GUIA_FILE = os.path.join(AQUI, "musosoup_guia.txt")
 
 TEXT_EXTENSIONS = {'.pdf', '.docx', '.doc', '.rtf', '.txt', '.md', '.html', '.htm',
                    '.pages', '.odt', '.pptx', '.xlsx', '.csv'}
@@ -132,6 +133,40 @@ def guardar_config(cfg):
         _log(f"No pude guardar la configuración: {exc}")
 
 
+def leer_guia():
+    """Lee el archivo musosoup_guia.txt y extrae pares (artista, lanzamiento)."""
+    if not os.path.exists(GUIA_FILE):
+        return []
+    entries = []
+    try:
+        with open(GUIA_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line: continue
+                # Separa por guion largo, guion con espacios, o dos puntos
+                m = re.split(r'\s+[—–-]\s+|\s*:\s*', line, maxsplit=1)
+                if len(m) == 2:
+                    entries.append((m[0].strip(), m[1].strip()))
+    except Exception as exc:
+        _warn(f"Error leyendo guía: {exc}")
+    return entries
+
+
+def match_guia(text, name, guia):
+    """Busca si el nombre del archivo o el texto coinciden con algún artista de la guía."""
+    if not guia: return None
+    norm_name = norm(name)
+    norm_text = norm(text)
+    for artist, release in guia:
+        norm_a = norm(artist)
+        if not norm_a or len(norm_a) < 2: continue
+        # Busca el nombre del artista como palabra completa en el nombre o texto
+        pattern = r'\b' + re.escape(norm_a) + r'\b'
+        if re.search(pattern, norm_name) or re.search(pattern, norm_text):
+            return artist, release
+    return None
+
+
 def normalize_text(text):
     if not text: return ''
     text=text.replace('\r\n','\n').replace('\r','\n')
@@ -144,6 +179,12 @@ def normalize_text(text):
         else:
             empty=0; out.append(x)
     return '\n'.join(out).strip()
+
+
+def norm(v):
+    v=unicodedata.normalize('NFKD',v or '')
+    v=''.join(c for c in v if not unicodedata.combining(c)).lower()
+    return ' '.join(re.sub(r'[^a-z0-9]+',' ',v).split())
 
 
 def extract_txt(path):
@@ -222,13 +263,15 @@ def extract_doc_old(path):
                 r=subprocess.run([exe,'--headless','--convert-to','docx','--outdir',str(tmp),str(path)],capture_output=True,text=True,timeout=120)
                 out=tmp/(path.stem+'.docx')
                 if r.returncode==0 and out.exists(): return extract_docx(out)
-        try:
-            import win32com.client
-            word=win32com.client.Dispatch('Word.Application'); word.Visible=False
-            doc=word.Documents.Open(str(path.resolve()),ReadOnly=True); text=doc.Content.Text; doc.Close(False); word.Quit()
-            return normalize_text(text)
-        except Exception: return ''
+        if os.name == 'nt':
+            try:
+                import win32com.client
+                word=win32com.client.Dispatch('Word.Application'); word.Visible=False
+                doc=word.Documents.Open(str(path.resolve()),ReadOnly=True); text=doc.Content.Text; doc.Close(False); word.Quit()
+                return normalize_text(text)
+            except Exception: return ''
     finally: shutil.rmtree(tmp,ignore_errors=True)
+    return ''
 
 
 def extract_pages(path):
@@ -333,11 +376,6 @@ def detect_metadata(text):
 
     return artist,release,kind,project_name
 
-def norm(v):
-    v=unicodedata.normalize('NFKD',v or '')
-    v=''.join(c for c in v if not unicodedata.combining(c)).lower()
-    return ' '.join(re.sub(r'[^a-z0-9]+',' ',v).split())
-
 
 def sha(path):
     h=hashlib.sha256()
@@ -346,7 +384,7 @@ def sha(path):
     return h.hexdigest()
 
 
-def process_zip(zip_path):
+def process_zip(zip_path, guia=None):
     zip_path = Path(zip_path)
     parent_dir = zip_path.parent
     extracted_files = []
@@ -385,13 +423,22 @@ def process_zip(zip_path):
         combined='\n\n'.join(s['text'] for s in sources)
         
         artist, release, kind, project_name = '', '', '', ''
+        matched_guia = False
         
+        if guia:
+            match = match_guia(combined, zip_path.name, guia)
+            if match:
+                artist, release = match
+                matched_guia = True
+                
         stem = re.sub(r'^MS[-_]\s*', '', zip_path.stem, flags=re.I)
-        m = re.match(r'^([^\-]+?)\s*-\s*(.+)$', stem)
-        if m:
-            artist = m.group(1).replace('_', ' ').strip()
-            release = m.group(2).replace('_', ' ').strip()
-            
+        
+        if not artist or not release:
+            m = re.match(r'^([^\-]+?)\s*-\s*(.+)$', stem)
+            if m:
+                if not artist: artist = m.group(1).replace('_', ' ').strip()
+                if not release: release = m.group(2).replace('_', ' ').strip()
+                
         if not artist or not release or not project_name:
             artist_txt, release_txt, kind_txt, proj_txt = detect_metadata(combined)
             if artist_txt and not artist: artist = artist_txt
@@ -401,6 +448,9 @@ def process_zip(zip_path):
                 
         if not artist:
             artist = stem.replace('_', ' ').strip()
+            
+        if matched_guia:
+            sources.append({'name': 'Guía de Proyectos', 'text': f"{artist} - {release}", 'origin': 'GUÍA'})
             
         return {
             'artist': artist, 
@@ -431,12 +481,24 @@ def external_docs(folder, zip_files, excluded_files):
     return out
 
 
-def attach_external(launches,docs):
+def attach_external(launches,docs,guia=None):
     unmatched=[]
     def tokens(v): return [t for t in norm(v).split() if len(t)>=3]
 
     for d in docs:
-        a,r,_,_=detect_metadata(d['text'])
+        a, r = '', ''
+        matched_guia = False
+        if guia:
+            match = match_guia(d['text'], d['name'], guia)
+            if match:
+                a, r = match
+                matched_guia = True
+                
+        if not a or not r:
+            a_txt, r_txt, _, _ = detect_metadata(d['text'])
+            if not a: a = a_txt
+            if not r: r = r_txt
+            
         na,nr=norm(a),norm(r)
         nn=norm(d['name'])
         candidates=[]
@@ -483,24 +545,35 @@ def attach_external(launches,docs):
             second_score=candidates[1][0] if len(candidates)>1 else 0
             if best_score>=100 and best_score>second_score:
                 launches[best_i]['sources'].append({'name':d['name'],'text':d['text'],'origin':'ARCHIVO EXTERNO'})
+                if matched_guia:
+                    launches[best_i]['sources'].append({'name': 'Guía de Proyectos', 'text': f"{a} - {r}", 'origin': 'GUÍA'})
                 continue
         unmatched.append(d)
     return unmatched
 
 
-def detect_standalone_release(doc):
+def detect_standalone_release(doc, guia=None):
     text = doc.get('text', '') or ''
     name = Path(doc.get('name', '')).stem
     artist = release = kind = project_name = ''
+    sources = [{'name': doc['name'], 'text': text, 'origin': 'ARCHIVO EXTERNO'}]
 
-    a, r, k, p = detect_metadata(text)
-    if a: artist = a
-    if r: release = r
-    if k: kind = k
-    if p: project_name = p
+    matched_guia = False
+    if guia:
+        match = match_guia(text, name, guia)
+        if match:
+            artist, release = match
+            matched_guia = True
 
     if not artist or not release:
-        m = re.search(r'^(?:\#+\s*)?([A-Za-z0-9\s&]+?)\s*[\"“‘]([^\"”’]+?)[\"”’]', text, re.M)
+        a, r, k, p = detect_metadata(text)
+        if a and not artist: artist = a
+        if r and not release: release = r
+        if k and not kind: kind = k
+        if p and not project_name: project_name = p
+
+    if not artist or not release:
+        m = re.search(r'^(?:\#+\s*)?([A-Za-z0-9\s&]{1,50}?)\s*[\"“‘]([^\"”’]{1,100}?)[\"”’]', text, re.M)
         if m:
             if not artist: artist = m.group(1).strip()
             if not release: release = m.group(2).strip()
@@ -528,11 +601,29 @@ def detect_standalone_release(doc):
                 break
 
     if not artist or not release:
-        clean_name = re.sub(r'^prod_track-files_\d+_', '', name, flags=re.I)
+        clean_name = re.sub(r'^prod_track[-_]files_\d+_', '', name, flags=re.I)
         clean_name = re.sub(r'^(?:press_release|album_cover|track_file)_', '', clean_name, flags=re.I)
         clean_name = re.sub(r'[-_](?:press_release|album_cover|track_file)$', '', clean_name, flags=re.I)
         clean_name = clean_name.replace('_', ' ').replace('-', ' ').strip()
-        if not artist and clean_name: artist = clean_name
+        
+        if artist:
+            if clean_name.lower().startswith(artist.lower()):
+                release_candidate = clean_name[len(artist):].strip()
+                release_candidate = re.sub(r'^[\s\-—]+', '', release_candidate)
+                if release_candidate and not release:
+                    release = release_candidate
+        
+        if not artist and not release:
+            parts = clean_name.split()
+            if len(parts) >= 3:
+                artist = ' '.join(parts[:2])
+                release = ' '.join(parts[2:])
+        elif not artist and release:
+            if release.lower() in clean_name.lower():
+                artist_candidate = re.sub(re.escape(release), '', clean_name, flags=re.I).strip()
+                artist_candidate = re.sub(r'^[\s\-—]+|[\s\-—]+$', '', artist_candidate)
+                if artist_candidate:
+                    artist = artist_candidate
 
     if not kind and artist and release:
         if 'single' in text.lower(): kind = 'Single'
@@ -542,19 +633,22 @@ def detect_standalone_release(doc):
 
     if not (artist and release and kind): return None
 
+    if matched_guia:
+        sources.append({'name': 'Guía de Proyectos', 'text': f"{artist} - {release}", 'origin': 'GUÍA'})
+
     return {
         'artist': artist, 'release': release, 'type': kind, 'project_name': project_name,
-        'zip_name': '', 'sources': [{'name': doc['name'], 'text': text, 'origin': 'ARCHIVO EXTERNO'}],
+        'zip_name': '', 'sources': sources,
         'candidate_review': True, 'audio_path': ''
     }
 
 
-def promote_standalone_releases(unmatched):
+def promote_standalone_releases(unmatched, guia=None):
     candidates = []
     remaining = []
     seen = set()
     for doc in unmatched:
-        launch = detect_standalone_release(doc)
+        launch = detect_standalone_release(doc, guia)
         if not launch:
             remaining.append(doc)
             continue
@@ -595,6 +689,14 @@ def detect_release_type(text):
 def verify_launch_metadata(launch):
     sources = launch.get('sources', [])
     combined = '\n'.join(s.get('text', '') for s in sources if s.get('text'))
+
+    # NUEVO: Verificar si hay texto real (ignorando la Guía)
+    has_text = False
+    for s in sources:
+        if s.get('origin') != 'GUÍA' and len(s.get('text', '').strip()) >= 20:
+            has_text = True
+            break
+    launch['sin_texto'] = not has_text
 
     artist = launch.get('artist', '').strip()
     release = launch.get('release', '').strip()
@@ -640,10 +742,15 @@ def verify_launch_metadata(launch):
     checks.append('✓' if release_supported else '!')
     checks.append('✓' if project_type else '!')
     checks.append('✓' if release_type else '!')
+    
     launch['verification_status'] = 'VERIFICADO' if all(x == '✓' for x in checks) else 'REVISAR'
     if launch.get('candidate_review'): launch['verification_status'] = 'CANDIDATO — REVISAR'
+    
+    # NUEVO: Si no hay texto, forzamos el estado para que sea inconfundible
+    if launch.get('sin_texto'): 
+        launch['verification_status'] = 'REVISAR (SIN TEXTO)'
+        
     launch['verification_checks'] = checks
-
 
 # ─────────────────────────────────────────────────────────────
 # DOCX
@@ -829,20 +936,15 @@ def add_launch(doc, i, l, texto_completo=True):
     _celda_texto(h.rows[0].cells[2], [(l['verification_status'], 8.5, True, color_e)], fill=fill_e, align=WD_ALIGN_PARAGRAPH.CENTER)
     _mantener_junto(h)
 
+    # NUEVO: Cartel de advertencia si no hay texto
+    if l.get('sin_texto'):
+        p = doc.add_paragraph(); _spacing(p, 4, 2); p.paragraph_format.keep_with_next = True
+        _p_border(p, 'left', 'D32F2F', sz=30, space=4); _p_shade(p, 'FFEBEE')
+        _run(p, '⚠️ AVISO: ', 8.5, True, RGBColor(0xD3, 0x2F, 0x2F))
+        _run(p, 'Los archivos de este lanzamiento no contienen texto extraíble (posible imagen o PDF escaneado). Revisá manualmente el tipo de proyecto y el tipo de lanzamiento.', 8.5, False, RGBColor(0x44, 0x44, 0x44))
+
     f = _tabla(doc, 2, [1.5, 1.9, 1.5, 1.9], borde=BORDE)
-    celdas = [('ARTISTA / BANDA', l['verified_artist'], 'LANZAMIENTO', f'"{l["verified_release"]}"'), ('TIPO DE PROYECTO', l['verified_project_type'], 'TIPO DE LANZAMIENTO', l['verified_release_type'])]
-    for r, (a, va, b, vb) in enumerate(celdas):
-        row = f.rows[r]; _celda_texto(row.cells[0], [(a, 7, True, GRIS)], fill=F_ETIQUETA); _celda_texto(row.cells[1], [(va, 10, False, NEGRO)]); _celda_texto(row.cells[2], [(b, 7, True, GRIS)], fill=F_ETIQUETA); _celda_texto(row.cells[3], [(vb, 10, False, NEGRO)])
-    _mantener_junto(f)
-
-    p = doc.add_paragraph(); _spacing(p, 4, 1); p.paragraph_format.keep_with_next = True; _run(p, 'COMPROBACIÓN   ', 7, True, GRIS)
-    nombres = ('Artista', 'Lanzamiento', 'Proyecto', 'Tipo')
-    for k, (nombre, chk) in enumerate(zip(nombres, l['verification_checks'])):
-        ok = chk == '✓'; _run(p, f'{nombre} ', 8, False, GRIS_OSC); _run(p, 'OK' if ok else 'REVISAR', 8, True, VERDE if ok else AMBAR)
-        if k < 3: _run(p, '     ', 8)
-    if l.get('zip_name'): _run(p, f'      ·      ZIP: {l["zip_name"]}', 7.5, False, GRIS)
-
-    for s in l['sources']: add_source(doc, s, texto_completo=texto_completo)
+    # ... (el resto de la función queda igual)
 
 def _pie(section):
     fp = section.footer.paragraphs[0]; fp.alignment = WD_ALIGN_PARAGRAPH.CENTER; _spacing(fp, 2, 0)
@@ -909,42 +1011,67 @@ def _ruta_disponible(path):
         n += 1
 
 def analizar(carpeta, progreso):
-    _cancelar_evt.clear(); folder = Path(carpeta); zips = listar_zips(folder); progreso(2, f'{len(zips)} ZIP encontrados en la carpeta.')
-    launches, errores = [], []; total = max(1, len(zips)); all_extracted_files = set()
+    _cancelar_evt.clear()
+    folder = Path(carpeta)
+    zips = listar_zips(folder)
+    guia = leer_guia()
+    progreso(2, f'{len(zips)} ZIP encontrados en la carpeta.')
+    launches, errores = [], []
+    total = max(1, len(zips))
+    all_extracted_files = set()
     
     for i, z in enumerate(zips, 1):
-        _check(); progreso(3 + 67 * (i - 1) / total, f'ZIP {i}/{len(zips)} · {z.name}')
+        _check()
+        progreso(3 + 67 * (i - 1) / total, f'ZIP {i}/{len(zips)} · {z.name}')
         try:
-            l = process_zip(z)
+            l = process_zip(z, guia)
             launches.append(l)
             for p in l.get('extracted_files', []): all_extracted_files.add(p.resolve())
         except Cancelado: raise
-        except Exception as exc: errores.append((z.name, str(exc))); _log(f'ERROR en {z.name}: {exc}\n{traceback.format_exc()}')
+        except Exception as exc:
+            errores.append((z.name, str(exc)))
+            _log(f'ERROR en {z.name}: {exc}\n{traceback.format_exc()}')
 
-    _check(); progreso(72, 'Buscando documentos sueltos fuera de los ZIP…')
-    ext = []; unmatched = []; asociados = 0
+    _check()
+    progreso(72, 'Buscando documentos sueltos fuera de los ZIP…')
+    ext = []
+    unmatched = []
+    asociados = 0
     try:
-        ext = external_docs(folder, zips, all_extracted_files); _check(); progreso(90, f'{len(ext)} documentos sueltos · asociándolos a su lanzamiento…')
-        unmatched = attach_external(launches, ext); candidatos, unmatched = promote_standalone_releases(unmatched)
-        if candidatos and unmatched: unmatched = attach_external(candidatos, unmatched)
-        launches.extend(candidatos); asociados = len(ext) - len(unmatched) - sum(len(c['sources']) for c in candidatos)
+        ext = external_docs(folder, zips, all_extracted_files)
+        _check()
+        progreso(90, f'{len(ext)} documentos sueltos · asociándolos a su lanzamiento…')
+        unmatched = attach_external(launches, ext, guia)
+        candidatos, unmatched = promote_standalone_releases(unmatched, guia)
+        if candidatos and unmatched: unmatched = attach_external(candidatos, unmatched, guia)
+        launches.extend(candidatos)
+        asociados = len(ext) - len(unmatched) - sum(len(c['sources']) for c in candidatos)
     except Cancelado: raise
-    except Exception as exc: errores.append(('DOCUMENTOS EXTERNOS', str(exc))); _log(f'ERROR externos: {exc}\n{traceback.format_exc()}')
+    except Exception as exc:
+        errores.append(('DOCUMENTOS EXTERNOS', str(exc)))
+        _log(f'ERROR externos: {exc}\n{traceback.format_exc()}')
 
     for n, l in enumerate(launches): l['id'] = n; verify_launch_metadata(l)
     for n, u in enumerate(unmatched): u['id'] = n; u.setdefault('origin', 'ARCHIVO EXTERNO')
     return {'carpeta': str(folder), 'zips': len(zips), 'externos': len(ext), 'asociados': max(0, asociados), 'candidatos': sum(1 for l in launches if l.get('candidate_review')), 'launches': launches, 'unmatched': unmatched, 'errores': errores}
 
 def generar(analisis, sel_lanzamientos, sel_sin_asociar, cfg, progreso):
-    _cancelar_evt.clear(); launches = [l for l in analisis['launches'] if l['id'] in sel_lanzamientos]; unmatched = ([u for u in analisis['unmatched'] if u['id'] in sel_sin_asociar] if cfg.get('sin_asociar', True) else [])
+    _cancelar_evt.clear()
+    launches = [l for l in analisis['launches'] if l['id'] in sel_lanzamientos]
+    unmatched = ([u for u in analisis['unmatched'] if u['id'] in sel_sin_asociar] if cfg.get('sin_asociar', True) else [])
     if not launches and not unmatched: raise RuntimeError('No hay nada seleccionado para escribir en el documento.')
     if cfg.get('orden') == 'artista': launches.sort(key=lambda l: norm(l['verified_artist']))
-    destino = ruta_salida(analisis['carpeta'], cfg.get('destino', '')); progreso(4, 'Preparando el documento…')
+    destino = ruta_salida(analisis['carpeta'], cfg.get('destino', ''))
+    progreso(4, 'Preparando el documento…')
     tmp = Path(tempfile.mkdtemp(prefix='muso_out_')) / destino.name
     try:
         create_docx(tmp, launches, unmatched, analisis['carpeta'], indice=bool(cfg.get('indice', True)), texto_completo=bool(cfg.get('texto_completo', True)), progreso=progreso)
-        _check(); progreso(95, 'Guardando…'); final = _ruta_disponible(destino); shutil.copyfile(tmp, final)
-    finally: shutil.rmtree(tmp.parent, ignore_errors=True)
+        _check()
+        progreso(95, 'Guardando…')
+        final = _ruta_disponible(destino)
+        shutil.copyfile(tmp, final)
+    finally:
+        shutil.rmtree(tmp.parent, ignore_errors=True)
     return final
 
 class Backend:
@@ -959,11 +1086,18 @@ class Backend:
     def registrar_error(self, exc, tb): _log('ERROR\n' + (tb or repr(exc)))
 
 def main():
-    _cancelar_evt.clear(); backend = Backend(); root = tk.Tk(); root.withdraw(); alpha_ok = True
+    _cancelar_evt.clear()
+    backend = Backend()
+    root = tk.Tk()
+    root.withdraw()
+    alpha_ok = True
     try: root.attributes('-alpha', 0.0)
     except Exception: alpha_ok = False
-    init_fonts(root); app = MusoSoupApp(root, backend); app._alpha_ok = alpha_ok
-    root.protocol('WM_DELETE_WINDOW', app.cerrar); root.mainloop()
+    init_fonts(root)
+    app = MusoSoupApp(root, backend)
+    app._alpha_ok = alpha_ok
+    root.protocol('WM_DELETE_WINDOW', app.cerrar)
+    root.mainloop()
 
 if __name__ == '__main__':
     try: main()

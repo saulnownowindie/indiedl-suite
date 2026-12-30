@@ -47,7 +47,11 @@ class AlineacionTests(unittest.TestCase):
                 "‹": "›",
             },
         }
-        for name in ("limpiar_puntuacion_final", "_envolver_comillas"):
+        for name in (
+            "limpiar_puntuacion_final",
+            "_envolver_comillas",
+            "_clip_de_intervalo",
+        ):
             for node in TREE.body:
                 if isinstance(node, ast.FunctionDef) and node.name == name:
                     exec(

@@ -78,10 +78,10 @@ generado de tu propio proyecto: un offset medido sobre otro audio no es
 transferible.
 
 En la interfaz, **Palabras por subtítulo (pista original)** permite 1, 2, 3
-o **Inteligente**. El modo 1 respeta la agrupación del guion (lo de siempre);
-los modos 2 y 3 agrupan palabras consecutivas **sin comillas** (las comillas
-se quitaron porque no tenían sentido) con límite de pausa (0.8 s) y duración
-(3 s), evitando dejar una palabra suelta al final.
+o **Inteligente**. El modo 1 deja una palabra por subtítulo: **no agrupa por
+el guion y no agrega comillas**. Los modos 2 y 3 agrupan palabras consecutivas
+**sin comillas** con límite de pausa (0.8 s) y duración (3 s), evitando dejar
+una palabra suelta al final. Ningún modo mezcla palabras de clips distintos.
 
 El modo **Inteligente** (4) une hasta 3 palabras cuando una es conector
 (`de`, `la`, `y`, `en`, `que`, `un`, `con`, `por`, `para`...), no hay silencio
@@ -177,12 +177,21 @@ y **~1,5 GiB de RAM pico**; en equipos con menos de 2 GiB libres puede fallar,
 en cuyo caso se conservan los timestamps anteriores. Si la confianza media es
 < 0,5 tampoco se aplica el resultado.
 
-**Duración mínima del subtítulo** (`duracion_min_cue_s`, default 0,6 s) estira
-los cues cortos usando el hueco posterior y, si no alcanza, el anterior, sin
-solapar ni dejar menos de 20 ms de separación. Con `0.0` se desactiva. Es la
-misma idea que `schedule_min_duration` de AutoSubs: en material con pausas
-funciona bien; en habla continua no hay hueco que robar y el remedio real es
-agrupar 2 o 3 palabras.
+**Duración mínima del subtítulo** (`duracion_min_cue_s`, default 0,5 s) se
+aplica **sólo hacia adelante**: un subtítulo nunca empieza antes de su audio
+ni invade el clip vecino. Primero estira con el hueco posterior dentro del
+mismo clip; si sigue corto, en modo 1 une como máximo **dos palabras** y sólo
+cuando forman una pareja natural (`de los`, `la canción`, `Y eso`,
+`sos vos`...). Nunca junta 3 o 4 palabras, nunca pega una palabra de contenido
+con un conector suelto (`obsesión` + `Y` quedan separados), respeta cierres de
+frase (`. ! ? …`), no confunde pronombres acentuados con artículos
+(`Él vampiro` no se une), mide la pausa con el audio real antes de estirar el
+cue y nunca cruza pausas mayores a 0,8 s ni cortes de clip. En los modos 2-4
+sólo se estira la duración y se mantiene el agrupado propio de cada modo. El
+viejo tope de `0,6 + 0,08*n` se eliminó
+porque recortaba palabras cortas. Con `0.0` se desactiva. Los clips de audio
+se leen **sólo de las pistas seleccionadas**, con los bordes pegados
+conservados, y cada Text+ se recorta a su intervalo.
 El benchmark corre cada motor en un subproceso limpio y mide el pipeline real
 `subtitulos.transcribir()` (VAD, timestamps y postproceso incluidos). El
 informe declara el dispositivo de cada motor: si `onnxruntime` no tiene

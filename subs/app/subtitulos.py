@@ -227,9 +227,11 @@ def cargar_config():
         # frames exactos + recorte al fin de timeline; y 'al la' -> 'a la'.
         "cuantizar_frames": True,
         "corregir_gramatica": True,
-        # Duración mínima de cada cue: se estira usando el hueco vecino sin
-        # solapar. 0.0 desactiva el estirado (comportamiento clásico).
-        "duracion_min_cue_s": 0.6,
+        # Duración mínima de cada cue: se estira sólo hacia adelante con el
+        # hueco vecino dentro del mismo clip; en modo 1 sólo puede unir como
+        # mucho DOS palabras que formen una pareja natural (nunca 3-4 juntas
+        # ni un conector colado al final del cue anterior). 0.0 desactiva.
+        "duracion_min_cue_s": 0.5,
         # Calibración de tiempos por motor. 0.0 = sin ajuste. Se calcula con
         # comparar_srt.py --aplicar-offset a partir de un SRT corregido.
         # 'offset' es corrección constante; 'deriva' es lo que se suma extra
@@ -318,9 +320,9 @@ def cargar_config():
     cfg["usar_forced_alignment"] = bool(cfg.get("usar_forced_alignment", False))
     cfg["modelo_forced_alignment"] = str(cfg.get("modelo_forced_alignment") or "")
     try:
-        dur_min = float(cfg.get("duracion_min_cue_s", 0.6) or 0.0)
+        dur_min = float(cfg.get("duracion_min_cue_s", 0.5) or 0.0)
     except (TypeError, ValueError):
-        dur_min = 0.6
+        dur_min = 0.5
     cfg["duracion_min_cue_s"] = (
         max(0.0, min(3.0, dur_min)) if math.isfinite(dur_min) else 0.0
     )
@@ -1144,14 +1146,64 @@ def ajustar_a_silencios(palabras, env, silencio_min=0.4, margen=0.03, snap_max=0
     return salida
 
 
-def _intervalos_clips(segs, timeline=None):
-    """Intervalos [inicio, fin] en segundos de cada clip de audio editado.
+def _intervalos_clips(segs, timeline=None, pistas=None, f_ini=TL_START, f_fin=None):
+    """Intervalos [inicio, fin] en segundos de los clips de audio elegidos.
 
-    ``segmentos_audio`` entrega un unico WAV mix, asi que cuando hace falta se
-    leen los in/out de los clips directamente de la timeline de Resolve.
+    Si hay timeline, lee sólo las pistas pedidas (las seleccionadas por el
+    usuario) y devuelve tiempos relativos a ``f_ini``, que es el origen del
+    audio extraído y de las palabras de Whisper. Nunca mezcla música/efectos
+    de pistas no seleccionadas. Si no hay timeline, usa los WAV de ``segs``.
     """
     out = []
-    if segs and len(segs) > 1:
+    if timeline is not None:
+        try:
+            n_pistas = int(timeline.GetTrackCount("audio") or 0)
+        except Exception:
+            n_pistas = 0
+        pedidas = None
+        if pistas:
+            try:
+                pedidas = []
+                for p in pistas:
+                    n = int(str(p).upper().lstrip("A"))
+                    if n > 0 and n not in pedidas:
+                        pedidas.append(n)
+            except Exception:
+                pedidas = None
+        if not pedidas:
+            pedidas = list(range(1, n_pistas + 1))
+        try:
+            base = float(f_ini if f_ini is not None else TL_START)
+        except (TypeError, ValueError):
+            base = float(TL_START)
+        fin_rel = None
+        if f_fin is not None:
+            try:
+                fin_rel = max(0.0, (float(f_fin) - base) / FPS)
+            except (TypeError, ValueError):
+                fin_rel = None
+        for pista in pedidas:
+            if pista < 1 or pista > n_pistas:
+                continue
+            try:
+                items = timeline.GetItemListInTrack("audio", pista) or []
+            except Exception:
+                continue
+            for item in items:
+                try:
+                    a = (float(item.GetStart()) - base) / FPS
+                    b = (float(item.GetEnd()) - base) / FPS
+                except Exception:
+                    continue
+                if fin_rel is not None:
+                    b = min(b, fin_rel)
+                a = max(0.0, a)
+                b = max(0.0, b)
+                if b > a:
+                    out.append((a, b))
+        if out:
+            return sorted(out)
+    if segs:
         for wav, t0 in segs:
             try:
                 with wave.open(wav, "rb") as w:
@@ -1160,29 +1212,16 @@ def _intervalos_clips(segs, timeline=None):
                 dur = 0.0
             if dur > 0:
                 out.append((float(t0), float(t0) + dur))
-    elif timeline is not None:
-        try:
-            n_pistas = int(timeline.GetTrackCount("audio") or 0)
-        except Exception:
-            n_pistas = 0
-        for pista in range(1, n_pistas + 1):
-            try:
-                items = timeline.GetItemListInTrack("audio", pista) or []
-            except Exception:
-                continue
-            for item in items:
-                try:
-                    a = (float(item.GetStart()) - TL_START) / FPS
-                    b = (float(item.GetEnd()) - TL_START) / FPS
-                except Exception:
-                    continue
-                if b > a:
-                    out.append((a, b))
     return sorted(out)
 
 
 def _union_intervalos(intervalos):
-    """Une clip solapados o contiguos para no elegir el clip vecino equivocado."""
+    """Une sólo clips con solapamiento real; conserva bordes contiguos.
+
+    Dos clips pegados (fin de uno == inicio del siguiente) siguen siendo dos
+    clips: si se fusionaran se perdería el corte que los subtítulos deben
+    respetar.
+    """
     out = []
     for a, b in sorted(intervalos or []):
         try:
@@ -1191,7 +1230,7 @@ def _union_intervalos(intervalos):
             continue
         if b <= a:
             continue
-        if out and a <= out[-1][1] + 1e-6:
+        if out and a < out[-1][1] - 1e-9:
             out[-1][1] = max(out[-1][1], b)
         else:
             out.append([a, b])
@@ -1215,19 +1254,49 @@ def _primer_frame_con_voz(env, a, b):
     return (i0 + int(vivos[0])) * 0.01
 
 
-def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6, env=None):
-    """Ancla la primera palabra de cada clip al inicio del clip.
+def _clip_de_intervalo(ini, fin, limites):
+    """Clip [a, b] que contiene un bloque, o None si no hay límites/encaje."""
+    if not limites:
+        return None
+    try:
+        ini, fin = float(ini), float(fin)
+    except (TypeError, ValueError):
+        return None
+    for t in ((ini + fin) / 2.0, ini, fin):
+        for a, b in limites:
+            if float(a) - 1e-9 <= t <= float(b) + 1e-9:
+                return (float(a), float(b))
+    return None
 
-    Sobre el audio concatenado Whisper desplaza la primera palabra de un clip
-    unos cientos de milisegundos ANTES del inicio real, asi que el subtitulo
-    aparece al final del clip anterior. Aca cada palabra se asigna a su clip,
-    se recorta a sus bordes y la primera del clip se pega al inicio del clip.
+
+def ajustar_a_clips(
+    palabras,
+    segs,
+    timeline=None,
+    tolerancia=0.6,
+    env=None,
+    pistas=None,
+    f_ini=TL_START,
+    f_fin=None,
+    limites=None,
+):
+    """Asigna cada palabra a su clip, la recorta a sus bordes y ancla el inicio.
+
+    La asignación usa el mayor solapamiento con cada clip (no el centro), y si
+    la palabra cae justo antes de un clip dentro de ``tolerancia`` pertenece al
+    clip siguiente, no al anterior. La primera palabra de cada clip se ancla
+    al primer frame con voz (o al inicio del clip) sin dejar inicio > fin y sin
+    salir del intervalo [a, b]. Así nunca invade el clip vecino.
     """
-    limites = _union_intervalos(_intervalos_clips(segs, timeline))
+    if limites is None:
+        limites = _intervalos_clips(
+            segs, timeline, pistas=pistas, f_ini=f_ini, f_fin=f_fin
+        )
+    limites = _union_intervalos(limites)
     if not limites or not palabras:
         return palabras
     out = []
-    clip_actual = None
+    vistos = set()
     for p in palabras:
         try:
             s0, e0 = float(p[1]), float(p[2])
@@ -1236,10 +1305,19 @@ def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6, env=None):
             continue
         centro = (s0 + e0) / 2.0
         idx = None
+        mejor = 0.0
         for k, (a, b) in enumerate(limites):
-            if a <= centro <= b:
+            solape = min(e0, b) - max(s0, a)
+            if solape > mejor:
+                mejor = solape
                 idx = k
-                break
+        if idx is None:
+            # Hueco inmediatamente anterior al clip: es la primera palabra de
+            # ESE clip, aunque el centro esté más cerca del clip anterior.
+            for k, (a, b) in enumerate(limites):
+                if s0 <= a + 1e-9 and a - s0 <= tolerancia:
+                    idx = k
+                    break
         if idx is None:
             idx = min(
                 range(len(limites)),
@@ -1249,11 +1327,15 @@ def ajustar_a_clips(palabras, segs, timeline=None, tolerancia=0.6, env=None):
         s1, e1 = max(s0, a), min(e0, b)
         if e1 < s1:
             s1 = e1 = min(max(centro, a), b)
-        if idx != clip_actual and s0 <= a + tolerancia:
+        if idx not in vistos and s0 <= a + tolerancia:
             voz = _primer_frame_con_voz(env, a, b)
             s1 = voz if voz is not None else a
             _log(f"[clip] primera palabra del clip {idx + 1} anclada a {s1:.3f}s")
-        clip_actual = idx
+        vistos.add(idx)
+        if e1 <= s1:
+            paso = 1.0 / float(FPS or 30.0)
+            s1 = max(a, min(s1, max(a, b - paso)))
+            e1 = max(e1, min(b, s1 + paso))
         q = list(p)
         q[1], q[2] = s1, e1
         out.append(q)
@@ -2058,6 +2140,18 @@ def _es_oom(exc):
     return "out of memory" in msg or ("cuda" in msg and "memory" in msg)
 
 
+def _es_error_cuda(exc):
+    """¿El error viene de CUDA (OOM, contexto inválido, cuBLAS/cuDNN)?"""
+    msg = str(exc).lower()
+    return (
+        _es_oom(exc)
+        or "cuda" in msg
+        or "parallel_for" in msg
+        or "cublas" in msg
+        or "cudnn" in msg
+    )
+
+
 def _dlls_cuda():
     return gpu_runtime.preparar_cuda()
 
@@ -2135,56 +2229,103 @@ def transcribir(
 
     nombre_gpu = gpu_runtime.nvidia_info()
     dispositivo = "cuda"
+    # Whisper large-v3-turbo ocupa ~1.1 GB de VRAM + memoria de trabajo.
+    # Por debajo de este mínimo conviene ir directo a CPU: cargar CUDA con
+    # tan poca VRAM termina en OOM y deja el contexto CUDA inválido.
+    LIBRE_MIN_GPU_MB = 2000
+    LIBRE_PARA_FLOAT16_MB = 3500
     if modelo is not None:
         model = modelo
         dispositivo = "cuda"
     else:
         etiqueta_gpu = f"GPU NVIDIA: {nombre_gpu}" if nombre_gpu else "GPU CUDA"
-        progreso(p_ini, f"Probando {etiqueta_gpu}; cargando Whisper…")
-        # Con Resolve usando VRAM, large-v3-turbo en int8_float16 puede no
-        # entrar en una GPU de 8 GB. Antes de bajar a CPU se prueba int8, que
-        # usa bastante menos memoria y mantiene la transcripción en la GPU.
+        libre_mb = gpu_runtime.vram_libre_mb()
+        if libre_mb is None:
+            _log(f"[GPU] {etiqueta_gpu}: no se pudo consultar la VRAM libre.")
+        else:
+            ocupantes = gpu_runtime.procesos_gpu()
+            detalle = f" ({', '.join(ocupantes)})" if ocupantes else ""
+            _log(f"[GPU] {etiqueta_gpu}: VRAM libre {libre_mb} MB{detalle}.")
         model, dispositivo = None, "cpu"
-        for compute in ("int8_float16", "int8"):
-            try:
-                model = WhisperModel(MODEL, device="cuda", compute_type=compute)
-                dispositivo = "cuda"
-                if compute == "int8":
-                    _log("CUDA iniciado en int8: float16 se quedó sin memoria.")
-                    progreso(p_ini, "GPU en modo int8 (menos VRAM).")
-                break
-            except Exception as exc:
-                if _es_oom(exc):
-                    _log(f"CUDA sin memoria con {compute}: {type(exc).__name__}: {exc}")
-                    gc.collect()
-                    continue
-                _log(
-                    f"No se pudo iniciar CUDA; se cambia a CPU: {type(exc).__name__}: {exc}"
-                )
-                progreso(
-                    p_ini, f"CUDA no inició ({type(exc).__name__}); continúo en CPU."
-                )
-                model = None
-                break
+        if libre_mb is not None and libre_mb < LIBRE_MIN_GPU_MB:
+            _log(
+                f"Whisper no entra en GPU: solo {libre_mb} MB libres "
+                f"(mínimo {LIBRE_MIN_GPU_MB} MB). Voy directo a CPU sin "
+                "iniciar CUDA para evitar OOM e invalid device ordinal."
+            )
+            progreso(
+                p_ini,
+                f"GPU con poca VRAM libre ({libre_mb} MB); transcribo en CPU…",
+            )
+        else:
+            progreso(p_ini, f"Probando {etiqueta_gpu}; cargando Whisper…")
+            # Con Resolve o Handy usando VRAM, large-v3-turbo en int8_float16
+            # puede no entrar en una GPU de 8 GB. Si queda poca VRAM libre,
+            # probar int8 primero; si float16 falla por OOM, caer a int8.
+            if libre_mb is not None and libre_mb < LIBRE_PARA_FLOAT16_MB:
+                orden_compute = ("int8", "int8_float16")
+            else:
+                orden_compute = ("int8_float16", "int8")
+            for compute in orden_compute:
+                try:
+                    model = WhisperModel(MODEL, device="cuda", compute_type=compute)
+                    dispositivo = "cuda"
+                    if compute != orden_compute[0]:
+                        _log(
+                            f"CUDA iniciado en {compute}: el modo anterior se "
+                            "quedó sin memoria."
+                        )
+                        progreso(p_ini, f"GPU en modo {compute} (menos VRAM).")
+                    else:
+                        _log(f"CUDA iniciado en {compute}.")
+                    break
+                except Exception as exc:
+                    if _es_oom(exc):
+                        _log(
+                            f"CUDA sin memoria con {compute}: "
+                            f"{type(exc).__name__}: {exc}"
+                        )
+                        gc.collect()
+                        continue
+                    _log(
+                        f"No se pudo iniciar CUDA; se cambia a CPU: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    progreso(
+                        p_ini,
+                        f"CUDA no inició ({type(exc).__name__}); continúo en CPU.",
+                    )
+                    model = None
+                    break
         if model is None:
             dispositivo = "cpu"
             model = WhisperModel(MODEL, device="cpu", compute_type="int8")
 
-    if language is None:
+    def detectar_idioma(modelo_actual, es_gpu):
+        nonlocal language
+        global _idioma_detectado
+        if language is not None:
+            return
         try:
             mejor = max(segs, key=lambda sg: os.path.getsize(sg[0]))
             # Concat: el idioma se escucha sobre varias ventanas de voz, no
             # sobre los primeros segundos (que suelen ser música o intro).
             muestra = cargar_wav(mejor[0])[: 16000 * 90]
             try:
-                det = model.detect_language(muestra, language_detection_segments=3)
+                det = modelo_actual.detect_language(
+                    muestra, language_detection_segments=3
+                )
             except TypeError:
-                det = model.detect_language(muestra)
+                det = modelo_actual.detect_language(muestra)
             if det and det[0]:
                 language = str(det[0])
                 _idioma_detectado = language
                 _log(f"Idioma fijado para todos los clips: {language}")
         except Exception as exc:
+            if es_gpu and _es_error_cuda(exc):
+                # Un OOM en CUDA deja el contexto GPU inválido. No seguir con
+                # este modelo: que el fallback de abajo pase a CPU.
+                raise
             _log(
                 f"No se pudo fijar el idioma, queda en auto: {type(exc).__name__}: {exc}"
             )
@@ -2261,17 +2402,27 @@ def transcribir(
 
     try:
         etiqueta = f"GPU NVIDIA ({nombre_gpu}, CUDA)" if nombre_gpu else "GPU (CUDA)"
+        detectar_idioma(model, dispositivo == "cuda")
         return ejecutar(model, etiqueta if dispositivo == "cuda" else "CPU")
     except Exception as exc:
         if _cancelar_procesos.is_set() or dispositivo != "cuda":
             raise
+        _log(
+            f"Falló CUDA ({type(exc).__name__}: {exc}). "
+            f"VRAM libre ahora: {gpu_runtime.vram_libre_mb()} MB."
+        )
         if _es_oom(exc):
             # El modelo cargó, pero el workspace se quedó sin VRAM: se intenta
             # una vez más en GPU con int8 antes de abandonar la GPU.
             progreso(p_ini, "CUDA se quedó sin memoria; repito en GPU con int8…")
             _log(f"CUDA sin memoria al transcribir; reintento en int8: {exc}")
             try:
+                # Soltar el modelo roto (y su traceback) antes de recargar.
+                exc.__traceback__ = None
+                model = None
+                gc.collect()
                 modelo_int8 = WhisperModel(MODEL, device="cuda", compute_type="int8")
+                detectar_idioma(modelo_int8, True)
                 return ejecutar(modelo_int8, "GPU (CUDA, int8 tras falta de memoria)")
             except Exception as exc_int8:
                 if _cancelar_procesos.is_set():
@@ -2288,7 +2439,11 @@ def transcribir(
             f"Falló CUDA al transcribir; se reintenta en CPU: {type(exc).__name__}: {exc}"
         )
         try:
+            exc.__traceback__ = None
+            model = None
+            gc.collect()
             model_cpu = WhisperModel(MODEL, device="cpu", compute_type="int8")
+            detectar_idioma(model_cpu, False)
             return ejecutar(model_cpu, "CPU (respaldo tras fallo de CUDA)")
         except Exception as exc_cpu:
             if _cancelar_procesos.is_set():
@@ -2314,13 +2469,12 @@ def _factor_tempo_seguro(factor):
     return ",".join(partes)
 
 
-def _agrupar_por_n(palabras, n):
+def _agrupar_por_n(palabras, n, limites=None):
     """Agrupa palabras consecutivas de n en n, sin huérfanos al final.
 
-    Se corta antes si hay una pausa larga o si el cue excede la duración
-    máxima. El último grupo incompleto se pega al anterior en vez de quedar
-    como un subtítulo de una sola palabra (el problema de lectura que se
-    produce con 'la', 'o', 'ser', 'en'...).
+    Se corta antes si hay una pausa larga, si el cue excede la duración
+    máxima o si las palabras pertenecen a clips distintos. El último grupo
+    incompleto se pega al anterior sólo dentro del mismo clip.
     """
     grupos = []
     actual = []
@@ -2331,19 +2485,40 @@ def _agrupar_por_n(palabras, n):
                 dur = float(p[2]) - float(actual[0][1])
             except (TypeError, ValueError, IndexError):
                 gap, dur = 0.0, 0.0
-            if len(actual) >= n or gap > MAX_PAUSA_GRUPO_S or dur > MAX_DUR_GRUPO_S:
+            mismo_clip = True
+            if limites:
+                mismo_clip = _clip_de_intervalo(
+                    p[1], p[2], limites
+                ) == _clip_de_intervalo(actual[-1][1], actual[-1][2], limites)
+            if (
+                len(actual) >= n
+                or not mismo_clip
+                or gap > MAX_PAUSA_GRUPO_S
+                or dur > MAX_DUR_GRUPO_S
+            ):
                 grupos.append(actual)
                 actual = []
         actual.append(p)
     if actual:
         if grupos and len(actual) < n:
+            mismo_clip = True
+            if limites:
+                mismo_clip = _clip_de_intervalo(
+                    actual[0][1], actual[-1][2], limites
+                ) == _clip_de_intervalo(
+                    grupos[-1][0][1], grupos[-1][-1][2], limites
+                )
             try:
                 dur_total = float(actual[-1][2]) - float(grupos[-1][0][1])
                 gap = float(actual[0][1]) - float(grupos[-1][-1][2])
             except (TypeError, ValueError, IndexError):
                 dur_total = MAX_DUR_GRUPO_S * 2
                 gap = MAX_PAUSA_GRUPO_S * 2
-            if gap <= MAX_PAUSA_GRUPO_S and dur_total <= MAX_DUR_GRUPO_S:
+            if (
+                mismo_clip
+                and gap <= MAX_PAUSA_GRUPO_S
+                and dur_total <= MAX_DUR_GRUPO_S
+            ):
                 grupos[-1] = grupos[-1] + actual
             else:
                 grupos.append(actual)
@@ -2352,39 +2527,306 @@ def _agrupar_por_n(palabras, n):
     return grupos
 
 
-def _estirar_cues_minimo(bloques, minima):
-    """Estira los cues cortos usando los huecos vecinos, sin solaparlos.
+def _duracion_objetivo(texto, minimo):
+    """Duración mínima de lectura para un texto.
 
-    Toma primero tiempo del hueco posterior y, si no alcanza, del anterior.
-    Nunca cruza el inicio/fin de un cue vecino ni deja menos de 20 ms de
-    separación. Si no hay hueco (habla continua), deja el cue como está.
+    Base fija (para que una palabra corta no quede en 0.3 s) más un factor
+    por caracteres: una cue larga no se lee igual rápido que una palabra.
+    """
+    return max(float(minimo), 0.35 + len(str(texto)) / 22.0)
+
+
+def _es_palabra_corta(texto):
+    limpio = str(texto or "").strip().strip("“”\"'«»").strip(_PUNT_FINAL).strip()
+    return 0 < len(limpio) <= 3
+
+
+def _ajustar_duracion_minima(
+    bloques,
+    minimo,
+    max_palabras=6,
+    max_chars=42,
+    limites=None,
+    solo_cortas=False,
+    solo_estirar=False,
+):
+    """Garantiza duración de lectura sin solapar, sin invadir clips y sin
+    empezar antes del audio.
+
+    Estrategia por cue, de izquierda a derecha:
+      1. Estirar sólo hacia adelante, hasta el inicio del siguiente cue y el
+         fin del clip actual (nunca hacia atrás).
+      2. Si sigue corto y hay hueco de habla dentro del mismo clip, unir con
+         la siguiente palabra. Con ``solo_cortas`` (modo 1) la unión se hace
+         únicamente cuando la actual abre una pareja natural (artículo,
+         preposición, conjunción, determinante, pronombre o verbo corto) y la
+         siguiente la completa; nunca se superan dos palabras por cue. La pausa
+         se mide con los tiempos reales de audio, antes de estirar el cue.
+      3. En modo 1, una palabra corta final puede unirse al cue anterior del
+         mismo clip sólo si el último token del anterior forma con ella una
+         pareja coherente (``de`` + ``los``). Una palabra de contenido nunca
+         arrastra al conector siguiente (``obsesión`` + ``Y`` queda separado).
+         Si no hay hueco ni unión posible, se deja la duración real antes que
+         inventar tiempo o cruzar un corte.
+      ``solo_estirar`` (modos 2-4) conserva el agrupado propio: sólo estira, no
+      fusiona cues. Se niega a unir a través de puntuación de cierre de frase o
+      pausa larga, y distingue pronombres acentuados (``él``/``tú``) de
+      artículos o determinantes (``el``/``tu``).
+    """
+    if not bloques or minimo <= 0:
+        return bloques
+    if solo_cortas:
+        # Modo 1: como mucho dos palabras por cue y sólo si forman una pareja
+        # natural. El tope de 2 pisa cualquier valor que llegue del llamador.
+        max_palabras = 2
+        _ART = {"el", "la", "los", "las", "un", "una", "unos", "unas"}
+        _DET = {
+            "mi", "tu", "su", "mis", "tus", "sus", "este", "esta", "estos",
+            "estas", "ese", "esa", "esos", "esas", "aquel", "aquella",
+            "aquellos", "aquellas", "todo", "toda", "todos", "todas", "otro",
+            "otra", "otros", "otras", "cada", "algun", "algún", "alguna",
+            "ningun", "ningún", "ninguna",
+        }
+        _PREP = {
+            "a", "de", "en", "con", "por", "para", "sin", "sobre", "bajo",
+            "hasta", "desde", "entre", "hacia", "contra", "segun", "según",
+        }
+        _CONJ = {
+            "y", "e", "i", "o", "u", "pero", "sino", "que", "si", "porque",
+            "cuando", "como", "aunque", "mientras", "pues",
+        }
+        _CLIT = {"me", "te", "se", "lo", "la", "le", "los", "las", "les", "nos"}
+        _COP = {
+            "es", "son", "sos", "soy", "era", "eran", "fue", "fueron", "hay",
+            "habia", "había", "esta", "está", "estas", "estás", "estan",
+            "están", "estoy", "estaba", "tengo", "tenes", "tenés", "tiene",
+            "tenemos", "ha", "han", "he", "has", "va", "van", "vas", "voy",
+            "podes", "podés", "puede", "puedo", "queres", "querés", "quiere",
+            "sabe", "sabes", "sabés",
+        }
+        _COORD = {"y", "e", "i", "o", "u", "pero", "sino"}
+
+        def _tok(x):
+            s = str(x or "").strip().lower()
+            s = s.replace("<b>", "").replace("</b>", "")
+            for ch in "\"'“”‘’«».,;:!?¿¡()[]…-–—":
+                s = s.replace(ch, "")
+            return s.strip()
+
+        def _pareja_coherente(a, b):
+            crudo_a = str(a or "").strip().strip("\"'“”‘’«»")
+            crudo_a = crudo_a.rstrip(")]} ")
+            if crudo_a.endswith(tuple(",.;:!?…")):
+                return False
+            partes_a = str(a or "").split()
+            partes_b = str(b or "").split()
+            a = _tok(partes_a[-1]) if partes_a else ""
+            b = _tok(partes_b[0]) if partes_b else ""
+            if not a or not b:
+                return False
+            if a in _ART or a in _DET:
+                if b in _ART:
+                    return False
+                if b in _PREP:
+                    return b == "de"
+                if b in _CONJ:
+                    return b == "que"
+                return True
+            if a in _PREP:
+                if b in _PREP:
+                    return False
+                if b in _CONJ:
+                    return b == "que"
+                return True
+            if a in _CONJ:
+                if b in _COORD or b in _PREP:
+                    return False
+                return True
+            if a in _CLIT:
+                if b in _CLIT:
+                    return True
+                if b in _CONJ:
+                    return b == "que"
+                if b in _PREP:
+                    return False
+                return True
+            if a in _COP:
+                if b in _COORD or b in _COP:
+                    return False
+                return True
+            if a in {"no", "ya"}:
+                if b in _COORD:
+                    return False
+                if b in _COP or b in _CLIT or b in _CONJ:
+                    return True
+                if a == "no":
+                    return b not in _PREP
+                return b not in _ART and b not in _DET and b not in _PREP
+            if a in {"muy", "mas", "más", "menos", "tan"}:
+                if b in _CONJ:
+                    return b == "que"
+                return (
+                    b not in _ART
+                    and b not in _DET
+                    and b not in _PREP
+                    and b not in _CLIT
+                )
+            return False
+
+    sep = 0.02
+    out = []
+    fin_audio_out = []
+    i = 0
+    n = len(bloques)
+    while i < n:
+        texto, ini, fin = bloques[i]
+        ini, fin = float(ini), float(fin)
+        fin_audio = fin
+        j = i
+        while True:
+            objetivo = _duracion_objetivo(texto, minimo)
+            if fin - ini >= objetivo - 1e-6:
+                break
+            falta = objetivo - (fin - ini)
+            clip = _clip_de_intervalo(ini, fin, limites)
+            if limites and clip is None:
+                break
+            limite = clip[1] if clip is not None else None
+            if j + 1 < n:
+                lim_sig = float(bloques[j + 1][1]) - sep
+                limite = lim_sig if limite is None else min(limite, lim_sig)
+            # La pausa de habla se mide con el fin real del audio, no con el
+            # fin estirado para lectura.
+            fin_audio_actual = fin_audio
+            if limite is not None and limite > fin:
+                fin = min(fin + falta, limite)
+                falta = objetivo - (fin - ini)
+                if falta <= 1e-6:
+                    break
+            if solo_estirar or j + 1 >= n:
+                break
+            siguiente = bloques[j + 1]
+            if limites:
+                clip_sig = _clip_de_intervalo(
+                    siguiente[1], siguiente[2], limites
+                )
+                if clip is None or clip_sig != clip:
+                    break
+            if float(siguiente[1]) - fin_audio_actual > MAX_PAUSA_GRUPO_S:
+                break
+            if solo_cortas:
+                partes_actual = str(texto).split()
+                if not partes_actual or not _pareja_coherente(
+                    partes_actual[-1], siguiente[0]
+                ):
+                    break
+            candidato = (texto + " " + str(siguiente[0])).strip()
+            if (
+                len(candidato.split()) > max_palabras
+                or len(candidato) > max_chars
+            ):
+                break
+            texto = candidato
+            fin_audio = float(siguiente[2])
+            fin = min(
+                fin_audio,
+                clip[1] if clip is not None else fin_audio,
+            )
+            j += 1
+        # Palabra corta que quedó sola y sin hueco: unirla al cue anterior del
+        # mismo clip (el inicio del anterior no se mueve).
+        if (
+            solo_cortas
+            and not solo_estirar
+            and j == i
+            and out
+            and _es_palabra_corta(texto)
+            and fin - ini < _duracion_objetivo(texto, minimo) - 1e-6
+            and ini - fin_audio_out[-1] <= MAX_PAUSA_GRUPO_S
+        ):
+            prev = out[-1]
+            mismo_clip = True
+            clip_prev = None
+            if limites:
+                clip_prev = _clip_de_intervalo(prev[1], prev[2], limites)
+                clip_cur = _clip_de_intervalo(ini, fin, limites)
+                mismo_clip = (
+                    clip_prev is not None and clip_prev == clip_cur
+                )
+            candidato = (str(prev[0]) + " " + texto).strip()
+            partes_prev = str(prev[0]).split()
+            if (
+                mismo_clip
+                and partes_prev
+                and _pareja_coherente(partes_prev[-1], texto)
+                and len(candidato.split()) <= max_palabras
+                and len(candidato) <= max_chars
+            ):
+                prev[0] = candidato
+                tope = clip_prev[1] if clip_prev is not None else None
+                nuevo_fin = min(fin, tope) if tope is not None else fin
+                prev[2] = max(float(prev[2]), nuevo_fin)
+                fin_audio_out[-1] = fin_audio
+                i = j + 1
+                continue
+        out.append([texto, ini, fin])
+        fin_audio_out.append(fin_audio)
+        i = j + 1
+    # Red de seguridad: nunca solapar. Se recorta el fin del anterior, nunca
+    # se empuja un inicio fuera de su clip.
+    for k in range(len(out) - 1):
+        if float(out[k + 1][1]) < float(out[k][2]) - 1e-9:
+            out[k][2] = max(float(out[k][1]), float(out[k + 1][1]))
+    return out
+
+
+def _estirar_cues_minimo(bloques, minima, limites=None):
+    """Estira cues cortos sólo hacia adelante, sin solapar ni invadir clips.
+
+    Nunca mueve el inicio hacia atrás: el subtítulo no puede empezar antes de
+    su audio/clip. Si no hay hueco posterior real dentro del mismo clip, el
+    cue conserva su duración; no se inventa tiempo al final.
     """
     if not bloques or minima <= 0:
         return bloques
     sep = 0.02
     out = [list(b) for b in bloques]
     for k, b in enumerate(out):
-        falta = minima - (b[2] - b[1])
+        try:
+            falta = minima - (float(b[2]) - float(b[1]))
+        except (TypeError, ValueError, IndexError):
+            continue
         if falta <= 0:
             continue
-        limite_fin = out[k + 1][1] - sep if k + 1 < len(out) else b[2] + falta
-        b[2] = min(b[2] + falta, max(b[2], limite_fin))
-        falta = minima - (b[2] - b[1])
-        if falta > 0 and k > 0:
-            inicio_legal = out[k - 1][2] + sep
-            b[1] = min(b[1], max(0.0, max(b[1] - falta, inicio_legal)))
+        clip = _clip_de_intervalo(b[1], b[2], limites)
+        if limites and clip is None:
+            continue
+        limite = clip[1] if clip is not None else None
+        if k + 1 < len(out):
+            lim_sig = float(out[k + 1][1]) - sep
+            limite = lim_sig if limite is None else min(limite, lim_sig)
+        if limite is not None and limite > float(b[2]):
+            b[2] = min(float(b[2]) + falta, limite)
     return out
 
 
 def armar_bloques(
-    palabras, palabras_por_cue=1, duracion_min_cue_s=0.0, diccionario=None
+    palabras,
+    palabras_por_cue=1,
+    duracion_min_cue_s=0.0,
+    diccionario=None,
+    limites=None,
 ):
     """Agrupa palabras y sanea timestamps tras reescalar audio acelerado.
 
-    ``palabras_por_cue`` controla la subtitulación original. Con 1 se respeta
-    el grupo del guion si existe (comportamiento clásico). Con 2 o 3 se agrupa
-    por número de palabras, sin comillas. Con 4 se unen conectores sueltos
-    siguiendo las reglas de ``conectores.py``.
+    ``palabras_por_cue`` controla la subtitulación original. Con 1 cada palabra
+    es un subtítulo (sin agrupar por guion ni comillas); si no alcanza la
+    duración mínima se une como mucho a UNA vecina y sólo si forman una pareja
+    natural (artículo/preposición/conjunción/pronombre/verbo corto + su
+    complemento): nunca 3+ palabras, nunca contenido+conector suelto.
+    Con 2 o 3 se agrupa por número de palabras, sin comillas. Con 4 se unen
+    conectores sueltos siguiendo las reglas de ``conectores.py``.
+    ``limites`` son los intervalos de los clips; ningún cue los cruza.
     """
     normalizadas = []
     ultimo_fin = 0.0
@@ -2407,51 +2849,85 @@ def armar_bloques(
         from conectores import construir_diccionario, unir_conectores
 
         dic = diccionario if diccionario is not None else construir_diccionario()
-        grupos = unir_conectores(palabras, dic)
+        grupos = []
+        if limites:
+            runs = []
+            run = []
+            run_clip = None
+            for p in palabras:
+                c = _clip_de_intervalo(p[1], p[2], limites)
+                if run and c != run_clip:
+                    runs.append(run)
+                    run = []
+                run.append(p)
+                run_clip = c
+            if run:
+                runs.append(run)
+            for r in runs:
+                grupos.extend(unir_conectores(r, dic))
+        else:
+            grupos = unir_conectores(palabras, dic)
         for grupo in grupos:
             texto = " ".join(
                 limpiar_puntuacion_final(x[0]).strip() for x in grupo
             ).strip()
             bl.append([texto, grupo[0][1], grupo[-1][2]])
     elif palabras_por_cue in (2, 3):
-        for grupo in _agrupar_por_n(palabras, palabras_por_cue):
+        for grupo in _agrupar_por_n(palabras, palabras_por_cue, limites=limites):
             partes = [limpiar_puntuacion_final(x[0]) for x in grupo]
-            # Sin comillas: el usuario las rechazó en los modos 2/3. Las
-            # comillas en el modo 1 se reservan para grupos del guion.
             texto = " ".join(partes).strip()
             bl.append([texto, grupo[0][1], grupo[-1][2]])
     else:
-        i = 0
-        while i < len(palabras):
-            t, s, e, g = palabras[i]
-            if g is not None:
-                j = i
-                while j + 1 < len(palabras) and palabras[j + 1][3] == g:
-                    j += 1
-                partes = [limpiar_puntuacion_final(x[0]) for x in palabras[i : j + 1]]
-                texto = " ".join(partes).strip()
-                texto = _envolver_comillas(texto)
-                bl.append([texto, s, palabras[j][2]])
-                i = j + 1
-            else:
-                bl.append([limpiar_puntuacion_final(t), s, e])
-                i += 1
+        # Modo 1: una palabra por subtítulo. El guion no agrupa y no se
+        # agregan comillas; las palabras cortas se manejan por duración.
+        # Se conserva la puntuación cruda hasta ajustar duración para detectar
+        # cierres de frase; las palabras que quedan vacías se descartan.
+        for t, s, e, _g in palabras:
+            limpio = str(limpiar_puntuacion_final(t) or "").strip()
+            if not limpio:
+                continue
+            bl.append([str(t).strip(), s, e])
 
     for b in bl:
-        es_nombre = b[0].startswith("“")
-        factor = 0.15 if es_nombre else 0.08
-        b[2] = min(b[2], b[1] + 0.6 + factor * len(b[0]))
+        b[2] = min(b[2], b[1] + 8.0)
     for k in range(len(bl) - 1):
-        if 0 <= bl[k + 1][1] - bl[k][2] < 0.35:
+        gap = bl[k + 1][1] - bl[k][2]
+        if 0 <= gap < 0.35:
+            if limites:
+                c1 = _clip_de_intervalo(bl[k][1], bl[k][2], limites)
+                c2 = _clip_de_intervalo(bl[k + 1][1], bl[k + 1][2], limites)
+                if c1 is None or c1 != c2:
+                    continue
             bl[k][2] = bl[k + 1][1]
     for b in bl:
-        b[2] = max(b[2], b[1] + 0.08)
+        piso = b[1] + 0.08
+        clip = _clip_de_intervalo(b[1], b[2], limites)
+        if clip is not None:
+            piso = min(piso, clip[1])
+        b[2] = max(b[2], piso)
     for k in range(len(bl) - 1):
         if bl[k + 1][1] < bl[k][2]:
             bl[k + 1][1] = bl[k][2]
             bl[k + 1][2] = max(bl[k + 1][2], bl[k + 1][1] + 0.08)
     if duracion_min_cue_s > 0:
-        return _estirar_cues_minimo(bl, duracion_min_cue_s)
+        if palabras_por_cue == 1:
+            res = _ajustar_duracion_minima(
+                bl,
+                duracion_min_cue_s,
+                limites=limites,
+                solo_cortas=True,
+            )
+            for b in res:
+                b[0] = limpiar_puntuacion_final(b[0])
+            return res
+        # Modos 2-4: se respeta el agrupado propio; aquí sólo se estira la
+        # duración de cada grupo, sin fusionar cues de más.
+        return _ajustar_duracion_minima(
+            bl, duracion_min_cue_s, limites=limites, solo_estirar=True
+        )
+    if palabras_por_cue == 1:
+        for b in bl:
+            b[0] = limpiar_puntuacion_final(b[0])
     return bl
 
 
@@ -3389,12 +3865,17 @@ def _num_palabras_cue(texto):
     return len(limpio.split())
 
 
-def sanear_bloques_frames(bloques, fps):
-    """Fuerza bloques frame-exactos y sin solapes antes de crear los Text+."""
+def sanear_bloques_frames(bloques, fps, minimo_s=0.0, limites=None):
+    """Fuerza bloques frame-exactos, sin solapes y dentro de los clips."""
     try:
         fps = float(fps or 0) or 24.0
     except (TypeError, ValueError):
         fps = 24.0
+    try:
+        minimo_s = max(0.0, float(minimo_s or 0.0))
+    except (TypeError, ValueError):
+        minimo_s = 0.0
+    min_frames = max(1, int(math.ceil(minimo_s * fps - 1e-9))) if minimo_s > 0 else 1
     salida = []
     ultimo_fin = -1
     for bloque in bloques or []:
@@ -3404,16 +3885,38 @@ def sanear_bloques_frames(bloques, fps):
             fin = max(ini + 1, int(round(float(e) * fps)))
         except (TypeError, ValueError):
             continue
+        clip = _clip_de_intervalo(s, e, limites) if limites else None
+        a_f = b_f = None
+        if clip is not None:
+            a_f = int(math.ceil(float(clip[0]) * fps - 1e-6))
+            b_f = int(math.floor(float(clip[1]) * fps + 1e-6))
+            ini = max(ini, a_f)
+            fin = min(fin, b_f)
         if salida and ini <= ultimo_fin:
             ini = ultimo_fin + 1
-        fin = max(fin, ini + 1)
+            if b_f is not None and ini >= b_f:
+                ini = max(ultimo_fin, a_f if a_f is not None else 0)
+            fin = max(fin, ini + 1)
+        if fin < ini + min_frames:
+            tope = b_f if b_f is not None else ini + min_frames
+            fin = min(ini + min_frames, max(ini + 1, tope))
+        if fin <= ini:
+            fin = ini + 1
         salida.append([texto, ini / fps, fin / fps])
         ultimo_fin = fin
     return salida
 
 
 def aplicar_plantilla(
-    tpl, bloques, f_ini, progreso, p_ini=92, p_fin=100, opciones=None
+    tpl,
+    bloques,
+    f_ini,
+    progreso,
+    p_ini=92,
+    p_fin=100,
+    opciones=None,
+    limites=None,
+    duracion_min_cue_s=0.0,
 ):
     """Inserta títulos en lotes, informa antes de cada llamada a Resolve y
     revierte la pista nueva si un lote falla o se cancela.
@@ -3429,7 +3932,9 @@ def aplicar_plantilla(
         opciones.get("plantilla_maquina_escribir"),
     )
     fps = FPS or 24.0
-    bloques = sanear_bloques_frames(bloques, fps)
+    bloques = sanear_bloques_frames(
+        bloques, fps, minimo_s=duracion_min_cue_s, limites=limites
+    )
     esperados = [f_ini + round(s * fps) for _, s, _e in bloques]
     total = len(bloques)
     num_lotes = 1 + max(0, math.ceil((total - 1) / _LOTE_INSERCION))
@@ -3466,7 +3971,7 @@ def aplicar_plantilla(
             {
                 "mediaPoolItem": tpl,
                 "startFrame": 0,
-                "endFrame": max(1, round((e - s) * fps)),
+                "endFrame": max(1, round(e * fps) - round(s * fps)),
                 "trackIndex": pista,
                 "recordFrame": f_ini + round(s * fps),
             }
@@ -3789,6 +4294,11 @@ def generar(cfg, progreso):
         segs = segmentos_audio(pistas, f_ini, f_fin, tmp, progreso=progreso)
         if not segs:
             raise RuntimeError(f"No hay audio en {detalle_pistas} dentro de ese rango.")
+        limites_clips = _union_intervalos(
+            _intervalos_clips(
+                segs, timeline, pistas=pistas, f_ini=f_ini, f_fin=f_fin
+            )
+        )
         if len(pistas) > 1:
             progreso(20, f"Mezclando {len(pistas)} pistas en un solo audio...")
 
@@ -3835,9 +4345,18 @@ def generar(cfg, progreso):
             pal = quitar_palabras_sin_voz(pal, env)
             pal = ajustar_a_voz(pal, env)
             pal = ajustar_a_silencios(pal, env)
-            pal = ajustar_a_clips(pal, segs, timeline, env=env)
+            pal = ajustar_a_clips(
+                pal,
+                segs,
+                timeline,
+                env=env,
+                pistas=pistas,
+                f_ini=f_ini,
+                f_fin=f_fin,
+                limites=limites_clips,
+            )
             n_palabras = cfg.get("palabras_por_cue", 1)
-            dur_min = cfg.get("duracion_min_cue_s", 0.6)
+            dur_min = cfg.get("duracion_min_cue_s", 0.5)
             if guion:
                 pal_trad = corregir(pal, guion)
             else:
@@ -3927,7 +4446,16 @@ def generar(cfg, progreso):
 
                     _log(f"[diccionario] usando la lista fija: {exc}.")
                     diccionario = set(CONECTORES_BASE)
-            bloques = armar_bloques(pal_trad, n_palabras, dur_min, diccionario)
+            bloques = armar_bloques(
+                pal_trad,
+                n_palabras,
+                dur_min,
+                diccionario,
+                limites=limites_clips,
+            )
+            bloques = sanear_bloques_frames(
+                bloques, FPS, minimo_s=dur_min, limites=limites_clips
+            )
         if traducir and pal_trad:
             progreso(83, "Preparando traducción...")
             unidades = agrupar_frases(pal_trad)
@@ -4095,6 +4623,8 @@ def generar(cfg, progreso):
                     92,
                     96,
                     opciones=opciones_style,
+                    limites=limites_clips,
+                    duracion_min_cue_s=dur_min,
                 )
                 pista_original = timeline.GetTrackCount("video")
                 ok2 = aplicar_plantilla(
@@ -4131,6 +4661,8 @@ def generar(cfg, progreso):
                     92,
                     100,
                     opciones=opciones_style,
+                    limites=limites_clips,
+                    duracion_min_cue_s=dur_min,
                 )
                 if ok:
                     msg = f"SUBTÍTULOS GENERADOS CORRECTAMENTE\n{len(bloques)} subtítulos con plantilla"

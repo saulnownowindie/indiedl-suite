@@ -1,6 +1,6 @@
 """Indie Now DL - descargador para Windows con integración de navegador."""
 
-import json, os, queue, re, shutil, subprocess, sys, threading, time, traceback, tempfile, uuid
+import contextlib, errno, functools, json, os, queue, re, shutil, subprocess, sys, threading, time, traceback, tempfile, uuid
 from pathlib import Path
 from urllib.parse import unquote, parse_qsl
 
@@ -428,6 +428,7 @@ def maybe_update_ytdlp(cfg, q, force=False):
                 "-U",
                 "--pre",
                 "yt-dlp[default,curl-cffi]",
+                "curl_cffi==0.17.1",
                 "-q",
             ],
             capture_output=True,
@@ -2162,6 +2163,69 @@ def ensure_temp_dir():
     return temp_path
 
 
+
+def _download_slot():
+    """Cerrojo entre procesos: nunca dos descargas de YouTube en paralelo."""
+    path = APP_DIR / ".download.lock"
+    try:
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        fh = open(path, "a+")
+    except OSError:
+        yield
+        return
+
+    acquired = False
+    aviso = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            while not acquired:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                except OSError:
+                    if not aviso:
+                        log("Otra descarga está en curso; este trabajo espera su turno...")
+                        aviso = True
+                    time.sleep(2)
+        else:
+            import fcntl
+            while not acquired:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                        raise
+                    if not aviso:
+                        log("Otra descarga está en curso; este trabajo espera su turno...")
+                        aviso = True
+                    time.sleep(2)
+        yield
+    finally:
+        try:
+            if acquired:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+
+def _serialize_downloads(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _download_slot():
+            return fn(*args, **kwargs)
+    return wrapper
+
+
+@_serialize_downloads
 def run_download(
     url,
     mode,
@@ -2397,104 +2461,53 @@ def run_download(
             raise RuntimeError("Modo imagen debe ir por gallery-dl.")
 
         res = None
+        last_exc = None
         if cached_info and mode in ("video", "audio"):
             try:
                 with yt_dlp.YoutubeDL(opts) as y:
                     res = y.process_ie_result(cached_info, download=True)
             except Exception as exc:
-                q.put(
-                    (
-                        "log",
-                        f"Cached info falló; reextrayendo: {type(exc).__name__}: {exc}",
-                    )
-                )
+                q.put(("log", f"Cached info falló; reextrayendo: {type(exc).__name__}: {exc}"))
                 res = None
+
         if res is None:
-            try:
-                with yt_dlp.YoutubeDL(opts) as y:
-                    res = y.extract_info(url, download=True)
-            except Exception as exc:
-                msg_exc = str(exc).lower()
-                es_yt = (
-                    "youtube.com" in str(url).lower() or "youtu.be" in str(url).lower()
-                )
-                es_ig = "instagram.com" in str(url).lower()
-                es_cookies_navegador = "cookiesfrombrowser" in opts
-                if es_yt and any(
-                    k in msg_exc
-                    for k in (
-                        "cookie",
-                        "sign in",
-                        "confirm",
-                        "bot",
-                        "login",
-                        "not available",
-                        "sabr",
-                    )
-                ):
-                    # 1) Regenerar el archivo propio filtrado (puede estar
-                    #    vencido) y reintentar con él; no depende del navegador.
-                    q.put(
-                        (
-                            "log",
-                            "YouTube pidió sesión/cookies; reintentando con cookies locales filtradas "
-                            "(si el navegador está abierto, cerralo y volvé a intentar).",
-                        )
-                    )
-                    try:
-                        nueva = refrescar_cookies_youtube()
-                    except Exception:
-                        nueva = None
-                    if nueva:
-                        opts["cookiefile"] = nueva
-                        opts.pop("cookiesfrombrowser", None)
-                        try:
-                            with yt_dlp.YoutubeDL(opts) as y:
-                                res = y.extract_info(url, download=True)
-                        except Exception:
-                            res = None
-                    # 2) Si aún falla (o no hubo archivo), sin cookies.
-                    if res is None:
-                        q.put(
-                            (
-                                "log",
-                                "YouTube rechazó las cookies; descarga sin sesión "
-                                "(funciona para videos públicos; para contenido restringido, "
-                                "cerrá el navegador y reintentá).",
-                            )
-                        )
-                        opts.pop("cookiefile", None)
-                        opts.pop("cookiesfrombrowser", None)
-                        with yt_dlp.YoutubeDL(opts) as y:
-                            res = y.extract_info(url, download=True)
-                elif "cookie" in msg_exc and es_cookies_navegador and not es_ig:
-                    # Solo tiene sentido para cookies de navegador (pueden
-                    # estar bloqueadas por otro proceso). Con archivo de
-                    # cookies relanzar idéntico no arregla nada.
-                    q.put(
-                        (
-                            "log",
-                            "No pude leer las cookies del navegador (¿abierto?); reintento sin cookies.",
-                        )
-                    )
-                    opts.pop("cookiesfrombrowser", None)
+            es_yt = "youtube.com" in str(url).lower() or "youtu.be" in str(url).lower()
+            es_ig = "instagram.com" in str(url).lower()
+            if es_yt:
+                estrategias = opciones_cookies_youtube_reintento()
+            else:
+                estrategias = [("configuración actual", opts.get("cookiefile"))]
+
+            for nombre, cookie_path in estrategias:
+                if cookie_path is None:
                     opts.pop("cookiefile", None)
+                    opts.pop("cookiesfrombrowser", None)
+                else:
+                    opts["cookiefile"] = str(cookie_path)
+                    opts.pop("cookiesfrombrowser", None)
+                q.put(("log", f"Probando descarga con: {nombre}..."))
+                try:
                     with yt_dlp.YoutubeDL(opts) as y:
                         res = y.extract_info(url, download=True)
-                else:
-                    if (
-                        es_ig
-                        and "isn't available" in msg_exc
-                        and opts.get("cookiefile")
-                    ):
-                        q.put(
-                            (
-                                "log",
-                                "Instagram devolvió 'content isn't available' AUN con cookies: "
-                                "la sesión puede estar vencida. Reimportá tu sesión en ⚙ SESIÓN.",
-                            )
-                        )
+                    last_exc = None
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    detalle = str(exc).strip()
+                    linea = detalle.splitlines()[-1][:240] if detalle else type(exc).__name__
+                    q.put(("log", f"Falló con '{nombre}': {linea}"))
+                    msg = str(exc).lower()
+                    if any(k in msg for k in ("403", "forbidden", "rate limit", "too many requests")):
+                        time.sleep(4)
+                        continue
+                    if any(k in msg for k in ("cookie", "sign in", "confirm", "bot", "login", "not available", "sabr", "age-restricted", "members")):
+                        continue
+                    if es_ig and "isn't available" in msg and opts.get("cookiefile"):
+                        q.put(("log", "Instagram devolvió 'content isn't available' AUN con cookies: la sesión puede estar vencida. Reimportá tu sesión en ⚙ SESIÓN."))
                     raise
+
+            if res is None:
+                raise last_exc if last_exc is not None else RuntimeError("No se pudo descargar.")
 
         candidates = []
         if isinstance(res, dict):

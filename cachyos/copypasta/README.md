@@ -24,12 +24,22 @@ El instalador:
 Después, en Resolve:
 
 1. **Workspace → Scripts → Update Scripts** (o reiniciá Resolve).
-2. Aparece en **Workspace → Scripts → Copy Pasta V2 → Copy Paste UI**.
-3. Asignale un atajo en **DaVinci Resolve → Keyboard Customization →
-   Workspace → Scripts**.
+2. Aparecen dos entradas en **Workspace → Scripts → Copy Pasta V2**:
+   - **Copy Paste UI**: abre la interfaz (el atajo de siempre).
+   - **Copy Pasta V2 - Pegar Directo**: pega la imagen del portapapeles en la
+     timeline sin abrir ninguna ventana. Usa la misma `config.lua` y el mismo
+     asistente; avisa por `notify-send`.
+3. Asignale un atajo a cada una en **DaVinci Resolve → Keyboard Customization →
+   Workspace → Scripts**. No verificamos la edición directa del preset de
+   atajos (`~/.local/share/DaVinciResolve/configs/keyboard.preset.xml`, un blob
+   binario en hexadecimal), así que asignalos desde la UI; si *Update Scripts*
+   los pierde, volvé a asignarlos.
 
 Requiere **DaVinci Resolve Studio** (la API de scripting no está en la
 versión gratuita).
+
+Si las dependencias ya están instaladas, `SKIP_DEPS=1 ./instalar.sh` evita
+llamar a `pacman`.
 
 ## Cómo funciona
 

@@ -46,6 +46,22 @@ Después de instalar:
 La extensión agrega una barra en YouTube, Instagram, TikTok, X y Pinterest y
 manda las descargas a la app por `ytdl://`.
 
+## Playlists (opción nueva)
+`playlist_downloader.py` es una herramienta aparte para pegar una o varias
+URLs de playlists/canciones y descargar cada tema como MP3 separado. Tiene
+una ventana simple, opción Alta/Básica, máximo por playlist, carpeta de salida
+y lista previa. El instalador/la app original sigue siendo para vídeos, imágenes
+y descargas por enlace; esta otra no modifica IndieDL.
+
+Ejecutá `Descargar Playlist.bat` (Windows) o `Descargar Playlist.sh` (Linux).
+Usala solo con contenido autorizado. Si el enlace es un solo video, se
+descarga como un archivo; para separar canciones de una pista continua hace
+falta una playlist o timestamps. La conversión a MP3 se fuerza y el programa
+valida que cada archivo esperado terminó como `.mp3`; si una canción falla,
+marca error en vez de dar la descarga por completa. Cada calidad tiene su
+propio archivo de archivado; si cambias de calidad, se vuelve a descargar en
+esa calidad.
+
 ## Archivos
 
 | Archivo | Para qué sirve |

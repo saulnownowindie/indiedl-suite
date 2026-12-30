@@ -27,7 +27,7 @@
     "/mnt/SSD500/2026",
     "/home/saulgoodman/Documentos"
   ],
-  "duracion_min_cue_s": 0.6,
+  "duracion_min_cue_s": 0.5,
   "usar_forced_alignment": false,
   "modelo_forced_alignment": "",
   "terminos": "",

@@ -55,6 +55,9 @@ RED_BG = "#241114"
 AMBER = "#FFC24B"
 AMBER_BG = "#241E10"
 
+# Nombre del archivo donde persiste la guía de proyectos del día.
+GUIA_NOMBRE = "musosoup_guia.txt"
+
 F_BLACK = "Segoe UI Black"
 F_SEMI = "Segoe UI Semibold"
 F_BODY = "Segoe UI"
@@ -2038,6 +2041,10 @@ class MusoSoupApp:
         self._lab_orden = {c: e for c, e in ORDENES}
         self._cod_orden = {e: c for c, e in ORDENES}
 
+        # Persistencia de la guía de proyectos
+        self._guia_save_job = None
+        self._guia_ultimo = ""
+
         self.v_carpeta = tk.StringVar(value=self.cfg.get("carpeta", "") or "")
         self.v_destino = tk.StringVar(value=self.cfg.get("destino", "") or "")
         self.v_indice = tk.BooleanVar(value=bool(self.cfg.get("indice", True)))
@@ -2055,6 +2062,7 @@ class MusoSoupApp:
         self._build_carpeta()
         self._build_cifras()
         self._build_opciones()
+        self._build_guia()
         self._build_salida()
         self._build_lista()
         self._build_sin_asociar()
@@ -2461,6 +2469,230 @@ class MusoSoupApp:
         )
         self.seg_orden.pack(fill="x")
 
+    # ─────────────────────────────────────────────────────────
+    # GUÍA DE PROYECTOS (notas persistentes del día)
+    # ─────────────────────────────────────────────────────────
+    def _build_guia(self):
+        card, body, hint = self._section(
+            self.col_left, None, "GUÍA DE PROYECTOS", "NOTAS"
+        )
+        self.card_guia = card
+        self.hint_guia = hint
+
+        tk.Label(
+            body,
+            text=(
+                "Anotá acá los lanzamientos / proyectos del día como guía.\n"
+                "Se guarda solo (y también al cerrar la app). Ctrl+S fuerza el guardado."
+            ),
+            bg=iu.SURFACE,
+            fg=iu.DIM,
+            font=(iu.F_BODY, 8),
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", pady=(0, 8))
+        iu.autowrap(body.winfo_children()[-1], extra=10)
+
+        console = tk.Frame(body, bg=iu.BG_DEEP)
+        console.pack(fill="x")
+
+        self.guia_txt = tk.Text(
+            console,
+            height=6,
+            wrap="word",
+            font=(iu.F_MONO, 9),
+            relief="flat",
+            borderwidth=0,
+            bg=iu.BG_DEEP,
+            fg="#C7D2DD",
+            insertbackground="#FFFFFF",
+            padx=10,
+            pady=8,
+            selectbackground="#2B333C",
+            highlightthickness=1,
+            highlightbackground=iu.BORDER_SOFT,
+            undo=True,
+        )
+        self.guia_txt.pack(side="left", fill="both", expand=True)
+
+        self.guia_bar = iu.SlimScrollbar(
+            console, command=self.guia_txt.yview, bg=iu.BG_DEEP
+        )
+        self.guia_bar.pack(side="right", fill="y")
+        self.guia_txt.configure(
+            yscrollcommand=lambda a, b: self.guia_bar.set(a, b)
+        )
+
+        foot = tk.Frame(body, bg=iu.SURFACE)
+        foot.pack(fill="x", pady=(8, 0))
+
+        self.lbl_guia_info = tk.Label(
+            foot,
+            text="0 líneas · vacía",
+            bg=iu.SURFACE,
+            fg=iu.DIM,
+            font=(iu.F_BODY, 8),
+            anchor="w",
+        )
+        self.lbl_guia_info.pack(side="left")
+
+        self.btn_guia_limpiar = iu.BrandButton(
+            foot,
+            text="LIMPIAR",
+            kind="chip",
+            height=26,
+            font=(iu.F_BLACK, 8),
+            width=76,
+            radius=7,
+            command=self._guia_limpiar,
+        )
+        self.btn_guia_limpiar.pack(side="right")
+
+        self.btn_guia_guardar = iu.BrandButton(
+            foot,
+            text="GUARDAR",
+            kind="chip",
+            height=26,
+            font=(iu.F_BLACK, 8),
+            width=90,
+            radius=7,
+            command=self._guia_guardar,
+        )
+        self.btn_guia_guardar.pack(side="right", padx=(0, 6))
+
+        self.guia_txt.bind("<<Modified>>", self._guia_on_modified)
+        self.guia_txt.edit_modified(False)
+        self.guia_txt.bind("<Control-s>", self._guia_ctrl_s)
+        self.guia_txt.bind("<Control-S>", self._guia_ctrl_s)
+
+        self._guia_cargar()
+
+    def _guia_path(self):
+        base = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(base, GUIA_NOMBRE)
+
+    def _guia_texto(self):
+        try:
+            return self.guia_txt.get("1.0", "end-1c")
+        except (tk.TclError, AttributeError):
+            return ""
+
+    def _guia_cargar(self):
+        texto = ""
+        try:
+            p = self._guia_path()
+            if os.path.exists(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    texto = f.read()
+        except Exception as exc:
+            self._log(f"No pude leer la guía: {exc}", "err")
+            return
+        self._guia_ultimo = texto
+        try:
+            self.guia_txt.delete("1.0", "end")
+            if texto:
+                self.guia_txt.insert("1.0", texto)
+            self.guia_txt.edit_modified(False)
+        except tk.TclError:
+            return
+        self._guia_actualizar_info("guardado" if texto else "vacía")
+
+    def _guia_escribir(self):
+        texto = self._guia_texto()
+        if texto == self._guia_ultimo:
+            return True
+        path = self._guia_path()
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(texto)
+            os.replace(tmp, path)
+            self._guia_ultimo = texto
+            return True
+        except Exception as exc:
+            self._log(f"Error guardando la guía: {exc}", "err")
+            return False
+
+    def _guia_guardar_silencioso(self):
+        self._guia_save_job = None
+        ok = self._guia_escribir()
+        self._guia_actualizar_info("guardado" if ok else "error al guardar")
+
+    def _guia_guardar(self):
+        if self._guia_save_job is not None:
+            try:
+                self.root.after_cancel(self._guia_save_job)
+            except Exception:
+                pass
+            self._guia_save_job = None
+        ok = self._guia_escribir()
+        self._guia_actualizar_info("guardado" if ok else "error al guardar")
+        if ok:
+            self._log("Guía de proyectos guardada.", "ok")
+        else:
+            self._log("No pude guardar la guía de proyectos.", "err")
+
+    def _guia_on_modified(self, _=None):
+        try:
+            if not self.guia_txt.edit_modified():
+                return
+            self.guia_txt.edit_modified(False)
+        except tk.TclError:
+            return
+        actual = self._guia_texto()
+        if actual == self._guia_ultimo:
+            self._guia_actualizar_info("guardado")
+            return
+        self._guia_actualizar_info("editando…")
+        if self._guia_save_job is not None:
+            try:
+                self.root.after_cancel(self._guia_save_job)
+            except Exception:
+                pass
+        try:
+            self._guia_save_job = self.root.after(
+                800, self._guia_guardar_silencioso
+            )
+        except tk.TclError:
+            self._guia_save_job = None
+
+    def _guia_ctrl_s(self, event=None):
+        self._guia_guardar()
+        return "break"
+
+    def _guia_limpiar(self):
+        if not self._guia_texto().strip():
+            return
+        if not messagebox.askyesno(
+            "Vaciar la guía",
+            "¿Borrar todo el texto de la guía?\n\nEsta acción no se puede deshacer.",
+            parent=self.root,
+        ):
+            return
+        try:
+            self.guia_txt.delete("1.0", "end")
+        except tk.TclError:
+            return
+        self._guia_guardar()
+
+    def _guia_actualizar_info(self, estado):
+        texto = self._guia_texto()
+        if texto:
+            lineas = texto.count("\n") + 1
+        else:
+            lineas = 0
+        palabras = len(texto.split()) if texto else 0
+        try:
+            self.lbl_guia_info.configure(
+                text=f"{lineas} líneas · {palabras} palabras · {estado}"
+            )
+        except tk.TclError:
+            pass
+
+    # ─────────────────────────────────────────────────────────
+    # Resto del bloque de construcción (salida, lista, etc.)
+    # ─────────────────────────────────────────────────────────
     def _build_salida(self):
         card, body, hint = self._section(self.col_right, 2, "DÓNDE GUARDAR", "DOCX")
         self.lbl_out = tk.Label(
@@ -3020,6 +3252,8 @@ class MusoSoupApp:
             var = self.sel_launch.setdefault(l["id"], tk.BooleanVar(value=True))
             ok = l["verification_status"] == "VERIFICADO"
             cand = bool(l.get("candidate_review"))
+            sin_texto = l.get("sin_texto", False)
+            
             titulo = l["verified_artist"]
             if l["verified_release"] != "No especificado":
                 titulo += f"  ·  {l['verified_release']}"
@@ -3040,14 +3274,21 @@ class MusoSoupApp:
                 checks,
             ]
             partes.append(l["zip_name"] if l.get("zip_name") else "Documento suelto")
+            
+            # NUEVO: Avisar visualmente que falta texto
+            if sin_texto:
+                partes.append("⚠️ SIN TEXTO EXTRAÍBLE")
+
+            derecha = "SIN TEXTO" if sin_texto else ("CANDIDATO" if cand else ("VERIFICADO" if ok else "REVISAR"))
+            color_derecha = iu.RED if sin_texto else (iu.GREEN if ok else iu.AMBER)
 
             row = ItemRow(
                 self.lista_box,
                 f"{n:02d}",
                 titulo,
                 "   ·   ".join(partes),
-                "CANDIDATO" if cand else ("VERIFICADO" if ok else "REVISAR"),
-                iu.GREEN if ok else iu.AMBER,
+                derecha,
+                color_derecha,
                 var,
                 self._seleccion_changed,
                 audio_path=l.get("audio_path"),
@@ -3061,7 +3302,6 @@ class MusoSoupApp:
                     fill="x", padx=12
                 )
         self._resumen_seleccion()
-
     def _poblar_unm(self):
         self._limpiar_box(self.unm_box)
         self.rows_unm = []
@@ -3386,6 +3626,17 @@ class MusoSoupApp:
         if self._closing:
             return
         self._closing = True
+        # Guardar guía de proyectos ANTES de destruir la ventana.
+        try:
+            if self._guia_save_job is not None:
+                try:
+                    self.root.after_cancel(self._guia_save_job)
+                except Exception:
+                    pass
+                self._guia_save_job = None
+            self._guia_escribir()
+        except Exception:
+            pass
         self._guardar()
         for nombre in ("_job_header", "_job_reveal"):
             job = getattr(self, nombre, None)

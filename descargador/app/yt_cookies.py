@@ -483,6 +483,13 @@ def variante_minima():
         return None
     try:
         APP_DIR.mkdir(parents=True, exist_ok=True)
+        # No acumular temporales: borrar los de más de 6 horas.
+        for viejo in APP_DIR.glob("yt_cookies_min_*.txt"):
+            try:
+                if time.time() - viejo.stat().st_mtime > 6 * 3600:
+                    viejo.unlink()
+            except OSError:
+                pass
         fd, ruta = tempfile.mkstemp(prefix="yt_cookies_min_", suffix=".txt", dir=str(APP_DIR))
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(["# Netscape HTTP Cookie File"] + datos) + "\n")
@@ -494,17 +501,17 @@ def variante_minima():
 def opciones_reintento():
     """Orden de estrategias para una descarga de YouTube.
 
-    1. archivo filtrado completo (sesión real, sin tokens rotativos)
-    2. sólo cookies de sesión (esquiva SABR)
-    3. sin cookies (funciona para la mayoría de los videos públicos)
+    1. sólo cookies de sesión (esquiva el 403/SABR del juego completo)
+    2. archivo filtrado completo (para contenido que necesita más cookies)
+    3. sin cookies (vídeo público)
     """
     sanitizar()
     out = []
-    if ARCHIVO.is_file():
-        out.append(("sesión filtrada", str(ARCHIVO)))
     minima = variante_minima()
     if minima:
         out.append(("sólo sesión", minima))
+    if ARCHIVO.is_file():
+        out.append(("sesión filtrada", str(ARCHIVO)))
     out.append(("sin cookies", None))
     return out
 

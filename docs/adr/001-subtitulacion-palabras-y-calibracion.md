@@ -228,3 +228,44 @@ directo a `generar()`, así que el flag quedaba activo para siempre.
 - Contexto: la app Tk admite `.txt/.docx/.odt` como guion, pero la config real trae una ruta ajena al sandbox. Copiarla a Tauri saltaría los inmutables.
 - Decisión: el usuario elige el archivo con un diálogo nativo (`zenity`) invocado desde Rust sin parámetros de ruta; el bridge valida y copia dentro de `state/importados/` y entrega un handle opaco; el worker resuelve ese handle a la copia aislada. Nunca se persiste la ruta ni el handle; se libera al terminar el job.
 - Consecuencia: 37/37 tests, 12/12 SRT + 12/12 TXT + 2/2 guion byte-a-byte; AppImage `e91eab2f…55a9f` (acciones de entrega sticky al apilar); config real y default Tk intactos. Sigue sin habilitarse traducción, forced alignment, diccionario y aplicación en timeline.
+
+### Anexo: duración mínima real y MMS instalado (2026-12-11)
+
+#### Contexto
+El SRT real de *Gaia – Dopamina* (436 palabras, una por cue) tenía mediana
+0,267 s y 385 cues bajo 0,6 s: en habla continua el estirado por huecos no
+alcanza y el tope antiguo `0,6 + 0,08*n` recortaba palabras cortas. El
+forced alignment estaba activado pero faltó el modelo MMS, así que se
+conservaban los tiempos del ASR. También se revisó `tmoroney/auto-subs`:
+su `schedule_min_duration` solo usa huecos (misma limitación) y su modo
+`single_word` emite una cue por palabra; su lógica útil es agrupar por
+duración/pausa y el VAD snap de `post_process/vad_snap.rs`.
+
+#### Decisión
+- `duracion_min_cue_s` pasa a 1,0 s. Nueva `_ajustar_duracion_minima()`: por
+  cue, usa el hueco posterior y luego el anterior; si sigue corto y no hay
+  hueco, une palabras vecinas hasta 6 palabras / 42 caracteres (ancho de
+  pista) y repite. No cruza pausas > 0,8 s ni crea cues de más de 42
+  caracteres. El último cue puede crecer hasta el objetivo.
+- Se elimina el tope `0,6 + 0,08*n`; el tope ahora es 8 s para evitar cues
+  absurdos sin recortar palabras legítimas.
+- El modelo MMS `onnx-community/mms-300m-1130-forced-aligner-ONNX`
+  (`onnx/model_int8.onnx`, 317 MB, CC BY-NC 4.0, uso personal) se instala en
+  `~/.local/share/Subs-Now/models/mms-forced-aligner/`.
+- En `get_spans` la primera palabra no se estira hasta 0 y la última hasta
+  el fin del audio; el relleno de silencios se limita a 0,2 s por lado. En
+  `alinear_palabras`, cada palabra se valida contra su tiempo original
+  (±0,8 s, duración máx. 3× o 1,5 s, límites con vecinas y confianza ≥ 0,20);
+  si es sospechosa se conserva el original y se reporta cuántas.
+- La app Tk muestra el nuevo valor y un aviso de que une palabras cuando
+  hace falta para leerlas.
+
+#### Consecuencia
+Con las 436 palabras reales: 100 cues, mediana 1,433 s, mínimo 0,933 s,
+sin solapes (antes 436 cues, mediana 0,267 s). Con las 119 palabras de la
+canción y MMS: 47 cues, mínimo 1,0 s, mediana 1,38 s, sin solapes; 13
+palabras se conservan por sospechosas y el desplazamiento mediano es
+0,02 s (p90 0,36 s). 120/120 tests verdes. La lectura continua ya no
+produce cues de 0,2 s: cuando no hay hueco, la unión de palabras es la única
+forma honesta de alcanzar la duración; el usuario puede bajar el mínimo a
+0,6 o 0 para conservar más cues de una palabra, a costa de lectura.

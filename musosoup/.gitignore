@@ -1,0 +1,29 @@
+# ── Datos locales / config del usuario (no se versionan)
+musosoup_config.json
+musosoup.log
+musosoup_deps.ok
+musosoup_guia.txt
+musosoup_guia.txt.tmp
+
+# Entorno virtual
+.venv/
+venv/
+
+# Documentos generados
+LANZAMIENTOS_*.docx
+*.docx
+
+# Backups
+*.bak
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# IDE / sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

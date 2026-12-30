@@ -317,7 +317,8 @@ def preparar_cues(cues, fps, tl_start=0, separar=True, muletillas=None):
     tl_start = int(tl_start or 0)
     prohibidas = _muletillas_a_set(muletillas)
     salida = []
-    for c in cues or []:
+    lista = list(cues or [])
+    for idx, c in enumerate(lista):
         palabras = str(c.get("texto") or "").split()
         if prohibidas:
             palabras = [p for p in palabras if _norm_palabra(p) not in prohibidas]
@@ -330,11 +331,28 @@ def preparar_cues(cues, fps, tl_start=0, separar=True, muletillas=None):
             continue
         fi = int(c.get("frame_in", 0))
         fo = int(max(int(c.get("frame_out", fi + 1)), fi + 1))
-        total = fo - fi
+        # No invadir el cue siguiente: el fin y la extensión por palabras se
+        # recortan al frame_in del vecino.
+        next_fi = None
+        if idx + 1 < len(lista):
+            try:
+                next_fi = int(lista[idx + 1].get("frame_in"))
+            except (TypeError, ValueError):
+                next_fi = None
+        if next_fi is not None and next_fi > fi:
+            fo = min(fo, next_fi)
+        total = max(1, fo - fi)
         n_palabras = len(palabras)
         if total < n_palabras:
-            # Nunca descartar palabras por falta de frames: se reserva
-            # 1 frame para cada una aunque se extienda un poco el cue.
+            if next_fi is not None and next_fi - fi < n_palabras:
+                # No hay frames suficientes sin invadir el vecino: se conserva
+                # el texto completo en un solo cue dentro de su rango.
+                item = dict(c)
+                item["texto"] = " ".join(palabras)
+                item["frame_out"] = max(fi + 1, fo)
+                salida.append(item)
+                continue
+            # Sin vecino, se reserva 1 frame por palabra.
             fo = fi + n_palabras
             total = n_palabras
         pesos = [max(1, len(p)) for p in palabras]

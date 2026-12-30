@@ -81,7 +81,12 @@ class ClipsTests(unittest.TestCase):
         union = load_function("_union_intervalos")
         self.assertEqual(
             union([(0, 1.2), (1.0, 2.0), (3.0, 4.0), (2.0, 2.5)]),
-            [[0.0, 2.5], [3.0, 4.0]],
+            [[0.0, 2.0], [2.0, 2.5], [3.0, 4.0]],
+        )
+        # Clips pegados siguen siendo dos clips: no se pierde el corte.
+        self.assertEqual(
+            union([(0.0, 1.0), (1.0, 2.0)]),
+            [[0.0, 1.0], [1.0, 2.0]],
         )
 
     def test_primer_frame_con_voz(self):
@@ -121,6 +126,111 @@ class ClipsTests(unittest.TestCase):
         )
         self.assertAlmostEqual(out[0][1], 0.10)
         self.assertAlmostEqual(out[1][1], 0.50)
+
+
+class ClipsLimitesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ns = load_group(
+            "_intervalos_clips",
+            "_union_intervalos",
+            "_primer_frame_con_voz",
+            "ajustar_a_clips",
+            "_clip_de_intervalo",
+        )
+
+    def test_intervalos_filtran_pista_y_origen_f_ini(self):
+        class Item:
+            def __init__(self, a, b):
+                self.a, self.b = a, b
+
+            def GetStart(self):
+                return self.a
+
+            def GetEnd(self):
+                return self.b
+
+        class Timeline:
+            def GetTrackCount(self, tipo):
+                return 2 if tipo == "audio" else 0
+
+            def GetItemListInTrack(self, _tipo, pista):
+                if pista == 1:
+                    return [Item(300, 330), Item(330, 360)]
+                return [Item(200, 900)]
+
+        ns = dict(self.ns)
+        ns["TL_START"] = 0
+        ns["FPS"] = 30
+        intervalos = ns["_intervalos_clips"](
+            [], Timeline(), pistas=[1], f_ini=300, f_fin=390
+        )
+        self.assertEqual(intervalos, [(0.0, 1.0), (1.0, 2.0)])
+
+    def test_primera_palabra_en_hueco_va_al_clip_siguiente(self):
+        ns = dict(self.ns)
+        ns["TL_START"] = 0
+        ns["FPS"] = 30
+        limites = [[0.0, 1.0], [1.5, 2.5]]
+        db = np.array([-30.0] * 150 + [0.0] * 100)
+        out = ns["ajustar_a_clips"](
+            [["hola", 1.10, 1.35, None]],
+            [],
+            None,
+            env=(db, -10.0),
+            limites=limites,
+        )
+        self.assertGreaterEqual(out[0][1], 1.5)
+        self.assertLessEqual(out[0][2], 2.5)
+
+    def test_ancla_sin_inicio_mayor_que_fin(self):
+        ns = dict(self.ns)
+        ns["TL_START"] = 0
+        ns["FPS"] = 30
+        db = np.array([-30.0] * 159 + [0.0] * 10)
+        out = ns["ajustar_a_clips"](
+            [["hola", 1.50, 1.51, None]],
+            [],
+            None,
+            env=(db, -10.0),
+            limites=[[1.5, 1.7]],
+        )
+        self.assertLessEqual(out[0][1], out[0][2])
+        self.assertLessEqual(out[0][2], 1.7)
+
+    def test_armar_bloques_no_cruza_clips_pegados(self):
+        ns = load_group(
+            "limpiar_puntuacion_final",
+            "_clip_de_intervalo",
+            "_es_palabra_corta",
+            "_agrupar_por_n",
+            "_duracion_objetivo",
+            "_ajustar_duracion_minima",
+            "armar_bloques",
+        )
+        ns.update(
+            {
+                "_PUNT_FINAL": ",.;:!?…",
+                "_COMILLAS_PARES": {"“": "”"},
+                "MAX_PAUSA_GRUPO_S": 0.8,
+                "MAX_DUR_GRUPO_S": 3.0,
+            }
+        )
+        pal = [
+            ["uno", 0.20, 0.50, None],
+            ["dos", 0.50, 0.80, None],
+            ["tres", 1.00, 1.30, None],
+        ]
+        # Clips pegados: 0-0.95 y 0.95-1.5
+        bloques = ns["armar_bloques"](
+            pal, 2, 0.5, limites=[[0.0, 0.95], [0.95, 1.5]]
+        )
+        for texto, ini, fin in bloques:
+            clip = ns["_clip_de_intervalo"](ini, fin, [[0.0, 0.95], [0.95, 1.5]])
+            self.assertIsNotNone(clip, (texto, ini, fin))
+            self.assertGreaterEqual(ini, clip[0] - 1e-6)
+            self.assertLessEqual(fin, clip[1] + 1e-6)
+        self.assertNotIn("uno tres", bloques[0][0])
 
 
 class FrameTests(unittest.TestCase):
