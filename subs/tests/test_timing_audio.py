@@ -54,7 +54,7 @@ def load_group(*nombres):
 
 
 class SilenciosTests(unittest.TestCase):
-    def test_recorta_bordes_y_descarta_palabra_dentro_del_silencio(self):
+    def test_recorta_bordes_y_conserva_palabra_dentro_del_silencio(self):
         ajustar = load_function("ajustar_a_silencios")
         db = np.array([0.0] * 100 + [-30.0] * 100 + [0.0] * 100)
         palabras = [
@@ -64,10 +64,13 @@ class SilenciosTests(unittest.TestCase):
             ["lejos", 1.00, 2.50, None],
         ]
         out = ajustar(palabras, (db, -10.0))
-        self.assertEqual([p[0] for p in out], ["antes", "despues", "lejos"])
+        self.assertEqual(
+            [p[0] for p in out], ["antes", "dentro", "despues", "lejos"]
+        )
         self.assertAlmostEqual(out[0][2], 0.97)
-        self.assertAlmostEqual(out[1][1], 2.03)
-        self.assertEqual((out[2][1], out[2][2]), (1.00, 2.50))
+        self.assertEqual((out[1][1], out[1][2]), (1.20, 1.50))
+        self.assertAlmostEqual(out[2][1], 2.03)
+        self.assertEqual((out[3][1], out[3][2]), (1.00, 2.50))
 
     def test_sin_envolvente_no_toca_nada(self):
         ajustar = load_function("ajustar_a_silencios")
@@ -243,7 +246,7 @@ class FrameTests(unittest.TestCase):
         ]
         out = sanear(bloques, 30.0)
         inicios = [round(b[1] * 30) for b in out]
-        self.assertEqual(inicios, [0, 16, 28])
+        self.assertEqual(inicios, [0, 15, 27])
         for anterior, actual in zip(out, out[1:]):
             self.assertLessEqual(anterior[2], actual[1])
 
@@ -342,8 +345,8 @@ class PlantillaTests(unittest.TestCase):
             lambda *_a: None,
         )
         self.assertTrue(ok)
-        self.assertEqual(ns["mp"].vistos, [100, 116])  # 1 frame de separación
-        self.assertEqual([i.reposicionado for i in items], [100, 116])
+        self.assertEqual(ns["mp"].vistos, [100, 115])
+        self.assertEqual([i.reposicionado for i in items], [100, 115])
         self.assertEqual(timeline.bloqueada, ("video", 2, True))
 
 

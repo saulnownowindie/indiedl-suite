@@ -29,6 +29,9 @@ WINDOW_SAMPLES = 30 * SAMPLE_RATE
 CONTEXT_SAMPLES = 2 * SAMPLE_RATE
 CLASES = 31  # vocab del modelo (sin contar el token sintético `star`)
 MAX_DP_BYTES = 512 * 1024 * 1024
+# Correcciones hasta 0.8 s respecto al tiempo original: cubre derivas
+# menores sin dejar que el MMS salte a otro segmento del audio.
+VENTANA_ALINEACION_S = 0.8
 
 _XDG_DATA = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
 RUTA_MODELO_POR_DEFECTO = _XDG_DATA / "Subs-Now" / "models" / "mms-forced-aligner"
@@ -93,7 +96,9 @@ def normalizar_palabra(texto, vocab, star_id):
 def preparar_texto(palabras, vocab, star_id):
     """Devuelve (targets, rangos) con un `star` delante de cada palabra.
 
-    `rangos[i]` es el slice de `targets` que pertenece a la palabra i.
+    `rangos[i]` es el slice de `targets` que pertenece a la palabra i, sin el
+    star: el star es un separador, no parte de la palabra. Si se incluyera, el
+    inicio se arrastraría al silencio anterior y la confianza se infla.
     """
     targets, rangos, tokens = [], [], []
     for palabra in palabras:
@@ -102,7 +107,7 @@ def preparar_texto(palabras, vocab, star_id):
         ini = len(targets)
         targets.append(star_id)
         targets.extend(ids)
-        rangos.append((ini, len(targets)))
+        rangos.append((ini + 1, len(targets)))
         tokens.append(ids)
     return targets, rangos, tokens
 
@@ -465,11 +470,10 @@ def alinear_palabras(palabras, samples, ruta_modelo=None, progreso=None):
             return None, f"spans {len(spans)} != targets {len(targets)}"
 
         duracion = len(muestras) / SAMPLE_RATE
-        salida, confianzas = [], []
-        ultimo_fin = 0.0
+        dur_f = duracion / FRAME_SEC
         originales = [(float(p[1]), float(p[2])) for p in palabras]
-        descartadas = 0
-        for idx, (palabra, (ai, bi)) in enumerate(zip(palabras, rangos)):
+        crudas = []
+        for idx, (ai, bi) in enumerate(rangos):
             seleccion = spans[ai:bi]
             if not seleccion:
                 return None, "una palabra quedó sin spans"
@@ -479,41 +483,62 @@ def alinear_palabras(palabras, samples, ruta_modelo=None, progreso=None):
             confianza = math.exp(max(-50.0, min(0.0, score)))
             s_orig, e_orig = originales[idx]
             d_orig = max(0.0, e_orig - s_orig)
-            # Los spans están en frames; los originales, en segundos.
-            s_orig_f = s_orig / FRAME_SEC
-            e_orig_f = e_orig / FRAME_SEC
-            # Limites con las palabras vecinas: una alineación no debe
-            # comerse la palabra anterior ni la siguiente.
-            a = max(a, s_orig_f - 0.80 / FRAME_SEC, 0.0)
-            b = min(b, e_orig_f + 0.80 / FRAME_SEC)
-            if idx > 0:
-                a = max(a, originales[idx - 1][1] / FRAME_SEC + 0.02 / FRAME_SEC)
-            if idx + 1 < len(palabras):
-                b = min(b, originales[idx + 1][0] / FRAME_SEC - 0.02 / FRAME_SEC)
-            # Si el CTC empuja una palabra a una duración absurda (intro
-            # instrumental, silencio largo, corchea) se conserva el tiempo
-            # original en vez de mostrar un cue de 30 s.
             max_dur_f = max(1.5, d_orig * 3.0) / FRAME_SEC
+            dentro_ventana = (
+                a >= s_orig / FRAME_SEC - VENTANA_ALINEACION_S / FRAME_SEC - 1e-6
+                and a <= s_orig / FRAME_SEC + VENTANA_ALINEACION_S / FRAME_SEC + 1e-6
+                and b <= e_orig / FRAME_SEC + VENTANA_ALINEACION_S / FRAME_SEC + 1e-6
+            )
             plausibile = (
                 confianza >= 0.20
+                and dentro_ventana
                 and (b - a) <= max_dur_f
                 and b > a + 0.02 / FRAME_SEC
             )
-            if not plausibile:
+            crudas.append([a, b, confianza, plausibile, s_orig / FRAME_SEC, e_orig / FRAME_SEC])
+
+        salida = []
+        confianzas_mant = []
+        descartadas = 0
+        ultimo_fin = 0.0
+        for idx, (a, b, confianza, plausibile, s_orig_f, e_orig_f) in enumerate(crudas):
+            if idx > 0:
+                a = max(a, crudas[idx - 1][1] + 0.02 / FRAME_SEC)
+            if idx + 1 < len(crudas):
+                b = min(b, crudas[idx + 1][0] - 0.02 / FRAME_SEC)
+            if (
+                a < s_orig_f - VENTANA_ALINEACION_S / FRAME_SEC - 1e-6
+                or a > s_orig_f + VENTANA_ALINEACION_S / FRAME_SEC + 1e-6
+                or b > e_orig_f + VENTANA_ALINEACION_S / FRAME_SEC + 1e-6
+            ):
                 a, b = s_orig_f, e_orig_f
+                confianza = 0.0
+                plausibile = True
                 descartadas += 1
-            t_ini = max(0.0, min(duracion, a * FRAME_SEC))
-            t_fin = min(duracion, max(t_ini + FRAME_SEC, b * FRAME_SEC))
-            if t_ini < ultimo_fin:  # nunca retroceder
-                t_ini = ultimo_fin
-                t_fin = max(t_fin, t_ini + FRAME_SEC)
-            ultimo_fin = t_fin
-            nueva = list(palabra)
-            nueva[1], nueva[2] = round(t_ini, 3), round(t_fin, 3)
+            if not plausibile or b <= a:
+                a, b = s_orig_f, e_orig_f
+                confianza = 0.0
+                descartadas += 1
+            a = max(0.0, a)
+            b = min(dur_f, b)
+            if b <= a:
+                a = max(0.0, min(s_orig_f, dur_f - 0.02 / FRAME_SEC))
+                b = min(dur_f, max(e_orig_f, a + 0.02 / FRAME_SEC))
+            if a < ultimo_fin:
+                a = ultimo_fin
+                b = max(b, a + 0.02 / FRAME_SEC)
+            if b > dur_f:
+                b = dur_f
+                a = max(0.0, b - 0.02 / FRAME_SEC)
+            ultimo_fin = b
+            nueva = list(palabras[idx])
+            nueva[1] = round(a * FRAME_SEC, 3)
+            nueva[2] = round(b * FRAME_SEC, 3)
             salida.append(nueva)
-            confianzas.append(math.exp(max(-50.0, min(0.0, score))))
-        media = sum(confianzas) / len(confianzas)
-        if media < 0.5:
+            if confianza > 0.0:
+                confianzas_mant.append(confianza)
+        media = sum(confianzas_mant) / len(confianzas_mant) if confianzas_mant else 0.0
+        if not confianzas_mant or media < 0.5:
             # El CTC fuerza el guion incluso sobre ruido: mejor conservar los
             # tiempos originales que reemplazarlos por otros inventados.
             return (

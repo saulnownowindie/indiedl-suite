@@ -1139,10 +1139,10 @@ def ajustar_a_silencios(palabras, env, silencio_min=0.4, margen=0.03, snap_max=0
                     actual[1] = nuevo
         if dentro:
             descartadas += 1
-            continue
+            _log(f"[silencios] palabra dentro de silencio conservada: {actual[0]}")
         salida.append(actual)
     if descartadas:
-        _log(f"[silencios] {descartadas} palabras dentro de silencio descartadas")
+        _log(f"[silencios] {descartadas} palabras dentro de silencio conservadas")
     return salida
 
 
@@ -2474,7 +2474,8 @@ def _agrupar_por_n(palabras, n, limites=None):
 
     Se corta antes si hay una pausa larga, si el cue excede la duración
     máxima o si las palabras pertenecen a clips distintos. El último grupo
-    incompleto se pega al anterior sólo dentro del mismo clip.
+    incompleto se pega al anterior sólo dentro del mismo clip y sólo si el
+    resultado no supera n palabras; si no, queda como grupo propio.
     """
     grupos = []
     actual = []
@@ -2516,6 +2517,7 @@ def _agrupar_por_n(palabras, n, limites=None):
                 gap = MAX_PAUSA_GRUPO_S * 2
             if (
                 mismo_clip
+                and len(grupos[-1]) + len(actual) <= n
                 and gap <= MAX_PAUSA_GRUPO_S
                 and dur_total <= MAX_DUR_GRUPO_S
             ):
@@ -3076,6 +3078,7 @@ def escribir_srt(bloques, path, delimitador="*"):
     for n, (t, s, e) in enumerate(bloques, 1):
         # Las marcas de intercalado son instrucciones, no texto visible.
         limpio = limpiar_marcas(t, delimitador)
+        limpio = re.sub(r"</?b>", "", limpio)
         partes.append(f"{n}\n{tc(s)} --> {tc(e)}\n<b>{_envolver_srt(limpio)}</b>\n\n")
     return _guardar_texto(path, "".join(partes))
 
@@ -3866,7 +3869,12 @@ def _num_palabras_cue(texto):
 
 
 def sanear_bloques_frames(bloques, fps, minimo_s=0.0, limites=None):
-    """Fuerza bloques frame-exactos, sin solapes y dentro de los clips."""
+    """Fuerza bloques frame-exactos, sin solapes y dentro de los clips.
+
+    No desplaza un cue para que el siguiente quepa: si un cue corto no tiene
+    hueco hasta el siguiente, se queda con su duración real. Así el mínimo no
+    se cumple por fuerza, pero no se arrastra la línea ni se cruza el clip.
+    """
     try:
         fps = float(fps or 0) or 24.0
     except (TypeError, ValueError):
@@ -3876,8 +3884,8 @@ def sanear_bloques_frames(bloques, fps, minimo_s=0.0, limites=None):
     except (TypeError, ValueError):
         minimo_s = 0.0
     min_frames = max(1, int(math.ceil(minimo_s * fps - 1e-9))) if minimo_s > 0 else 1
-    salida = []
-    ultimo_fin = -1
+    tmp = []
+    tops = []
     for bloque in bloques or []:
         texto, s, e = bloque[:3]
         try:
@@ -3886,25 +3894,30 @@ def sanear_bloques_frames(bloques, fps, minimo_s=0.0, limites=None):
         except (TypeError, ValueError):
             continue
         clip = _clip_de_intervalo(s, e, limites) if limites else None
-        a_f = b_f = None
+        tope = None
         if clip is not None:
             a_f = int(math.ceil(float(clip[0]) * fps - 1e-6))
             b_f = int(math.floor(float(clip[1]) * fps + 1e-6))
             ini = max(ini, a_f)
             fin = min(fin, b_f)
-        if salida and ini <= ultimo_fin:
-            ini = ultimo_fin + 1
-            if b_f is not None and ini >= b_f:
-                ini = max(ultimo_fin, a_f if a_f is not None else 0)
-            fin = max(fin, ini + 1)
-        if fin < ini + min_frames:
-            tope = b_f if b_f is not None else ini + min_frames
-            fin = min(ini + min_frames, max(ini + 1, tope))
+            tope = b_f
         if fin <= ini:
-            fin = ini + 1
-        salida.append([texto, ini / fps, fin / fps])
-        ultimo_fin = fin
-    return salida
+            continue
+        tmp.append([texto, ini, fin])
+        tops.append(tope)
+    for i, b in enumerate(tmp):
+        if b[2] - b[1] >= min_frames:
+            continue
+        limite = tmp[i + 1][1] if i + 1 < len(tmp) else (tops[i] if tops[i] is not None else b[2])
+        if limite > b[1] + min_frames:
+            b[2] = min(b[1] + min_frames, limite)
+    for i in range(len(tmp) - 1, 0, -1):
+        if tmp[i][1] < tmp[i - 1][2]:
+            tmp[i - 1][2] = tmp[i][1]
+            if tmp[i - 1][2] <= tmp[i - 1][1]:
+                del tmp[i - 1]
+                del tops[i - 1]
+    return [[texto, ini / fps, fin / fps] for texto, ini, fin in tmp]
 
 
 def aplicar_plantilla(

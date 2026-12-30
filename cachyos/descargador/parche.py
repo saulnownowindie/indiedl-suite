@@ -121,9 +121,11 @@ NO_WINDOW = pc.NO_WINDOW"""),
         ('    "last_dir": "E:\\\\" if os.path.isdir("E:\\\\") else str(Path.home() / "Videos"),',
          '    "last_dir": str(pc.download_dir()),'),
 
-        # No cambiar el directorio de trabajo global (bloque antiguo)
-        ("""    try: os.chdir(str(APP_DIR))
-    except OSError: pass
+        # No cambiar el directorio de trabajo global
+        ("""    try:
+        os.chdir(str(APP_DIR))
+    except OSError:
+        pass
     return temp_path""",
          "    return temp_path"),
 
@@ -158,8 +160,12 @@ except OSError as exc:"""),
          True),
 
         # Fuentes del banner halftone
-        ("""    for p in ("C:/Windows/Fonts/seguibl.ttf", "C:/Windows/Fonts/ariblk.ttf", "C:/Windows/Fonts/arialbd.ttf",
-              "DejaVuSans-Bold.ttf"):""",
+        ("""    for p in (
+        "C:/Windows/Fonts/seguibl.ttf",
+        "C:/Windows/Fonts/ariblk.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "DejaVuSans-Bold.ttf",
+    ):""",
          """    _fp = pc.font_file("seguibl.ttf", "ariblk.ttf", "arialbd.ttf")
     for p in ([_fp] if _fp else []):"""),
     ]

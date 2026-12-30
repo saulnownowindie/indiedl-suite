@@ -55,7 +55,8 @@ class ForcedAlignmentTests(unittest.TestCase):
                 VOCAB["a"],
             ],
         )
-        self.assertEqual(rangos, [(0, 3), (3, 8)])
+        # El star es separador: queda fuera del rango de cada palabra.
+        self.assertEqual(rangos, [(1, 3), (4, 8)])
 
     def test_forced_align_ruta_simple(self):
         etiquetas, _ = fa.forced_align(emisiones([0, 0, 1, 0, 2, 2]), [1, 2], 0)

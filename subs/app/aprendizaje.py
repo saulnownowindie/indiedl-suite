@@ -213,12 +213,17 @@ def cuantizar_a_frames(palabras, fps, frame_inicio, frame_fin=None):
             continue
         fi = f_ini + round(ini * fps)
         ff = max(fi + 1, f_ini + round(fin * fps))
-        if f_fin is not None:
-            ff = min(ff, f_fin)
         if fi < ultimo:
             fi = ultimo
+        if f_fin is not None:
+            if fi >= f_fin:
+                # Fuera del rango: no se emite un cue que lo cruce.
+                continue
+            ff = min(ff, f_fin)
         if ff <= fi:
             ff = fi + 1
+            if f_fin is not None and ff > f_fin:
+                continue
         nueva = list(palabra)
         nueva[1] = (fi - f_ini) / fps
         nueva[2] = (ff - f_ini) / fps

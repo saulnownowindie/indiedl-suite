@@ -944,7 +944,19 @@ def add_launch(doc, i, l, texto_completo=True):
         _run(p, 'Los archivos de este lanzamiento no contienen texto extraíble (posible imagen o PDF escaneado). Revisá manualmente el tipo de proyecto y el tipo de lanzamiento.', 8.5, False, RGBColor(0x44, 0x44, 0x44))
 
     f = _tabla(doc, 2, [1.5, 1.9, 1.5, 1.9], borde=BORDE)
-    # ... (el resto de la función queda igual)
+    celdas = [('ARTISTA / BANDA', l['verified_artist'], 'LANZAMIENTO', f'"{l["verified_release"]}"'), ('TIPO DE PROYECTO', l['verified_project_type'], 'TIPO DE LANZAMIENTO', l['verified_release_type'])]
+    for r, (a, va, b, vb) in enumerate(celdas):
+        row = f.rows[r]; _celda_texto(row.cells[0], [(a, 7, True, GRIS)], fill=F_ETIQUETA); _celda_texto(row.cells[1], [(va, 10, False, NEGRO)]); _celda_texto(row.cells[2], [(b, 7, True, GRIS)], fill=F_ETIQUETA); _celda_texto(row.cells[3], [(vb, 10, False, NEGRO)])
+    _mantener_junto(f)
+
+    p = doc.add_paragraph(); _spacing(p, 4, 1); p.paragraph_format.keep_with_next = True; _run(p, 'COMPROBACIÓN   ', 7, True, GRIS)
+    nombres = ('Artista', 'Lanzamiento', 'Proyecto', 'Tipo')
+    for k, (nombre, chk) in enumerate(zip(nombres, l['verification_checks'])):
+        ok = chk == '✓'; _run(p, f'{nombre} ', 8, False, GRIS_OSC); _run(p, 'OK' if ok else 'REVISAR', 8, True, VERDE if ok else AMBAR)
+        if k < 3: _run(p, '     ', 8)
+    if l.get('zip_name'): _run(p, f'      ·      ZIP: {l["zip_name"]}', 7.5, False, GRIS)
+
+    for s in l['sources']: add_source(doc, s, texto_completo=texto_completo)
 
 def _pie(section):
     fp = section.footer.paragraphs[0]; fp.alignment = WD_ALIGN_PARAGRAPH.CENTER; _spacing(fp, 2, 0)

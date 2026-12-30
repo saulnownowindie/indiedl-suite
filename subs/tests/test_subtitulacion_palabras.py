@@ -76,17 +76,17 @@ class PalabrasPorCueTests(unittest.TestCase):
         self.assertEqual(len(bloques), 5)
         self.assertEqual([b[0] for b in bloques], [f"p{i}" for i in range(1, 6)])
 
-    def test_modo_2_agrupa_de_dos_y_no_deja_huerfano(self):
+    def test_modo_2_agrupa_de_dos_sin_superar_el_maximo(self):
         bloques = BLOQUES_NS["armar_bloques"](palabras(5), 2)
-        self.assertEqual(len(bloques), 2)
-        self.assertEqual(bloques[0][0], "p1 p2")
-        self.assertEqual(bloques[1][0], "p3 p4 p5")
+        self.assertEqual(len(bloques), 3)
+        self.assertEqual([b[0] for b in bloques], ["p1 p2", "p3 p4", "p5"])
 
-    def test_modo_3_agrupa_de_tres_y_no_deja_huerfano(self):
+    def test_modo_3_agrupa_de_tres_sin_superar_el_maximo(self):
         bloques = BLOQUES_NS["armar_bloques"](palabras(7), 3)
-        self.assertEqual(len(bloques), 2)
-        self.assertEqual(bloques[0][0], "p1 p2 p3")
-        self.assertEqual(bloques[1][0], "p4 p5 p6 p7")
+        self.assertEqual(len(bloques), 3)
+        self.assertEqual(
+            [b[0] for b in bloques], ["p1 p2 p3", "p4 p5 p6", "p7"]
+        )
 
     def test_pausa_larga_corta_el_grupo_y_no_se_repega(self):
         pal = palabras(3)

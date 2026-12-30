@@ -2164,6 +2164,7 @@ def ensure_temp_dir():
 
 
 
+@contextlib.contextmanager
 def _download_slot():
     """Cerrojo entre procesos: nunca dos descargas de YouTube en paralelo."""
     path = APP_DIR / ".download.lock"
